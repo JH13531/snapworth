@@ -40,7 +40,17 @@ echo "停止服务请按 Ctrl+C 或直接关闭本窗口"
 echo
 ( sleep 2; open_browser ) &
 
-# 优先用 Python 自带的静态服务器（无需安装任何东西），其次用 npx serve
+# 优先用自带的 serve_dist.py：它在 http.server 之上补了 SPA 回退
+# （刷新 /accounts 这类子页面不会 404）和缓存分区（免得 Service Worker
+# 一直拿旧页面）。老发行包没有这个脚本时，退回内置静态服务器。
+if [ -f "serve_dist.py" ]; then
+  if command -v python3 >/dev/null 2>&1; then
+    exec python3 serve_dist.py 5174
+  elif command -v python >/dev/null 2>&1; then
+    exec python serve_dist.py 5174
+  fi
+fi
+
 if command -v python3 >/dev/null 2>&1; then
   exec python3 -m http.server 5174 --bind 127.0.0.1 --directory dist
 elif command -v python >/dev/null 2>&1; then

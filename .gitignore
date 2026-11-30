@@ -42,3 +42,6 @@ dev-dist/
 /E2EE_SYNC_DESIGN.md
 /PRD.md
 /KEY_RECOVERY_DESIGN.md
+
+# 本地临时目录（截图脚本、playwright 用户目录，可能含 cookie）
+/Temp/

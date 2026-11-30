@@ -43,7 +43,7 @@ npm install
 npm run dev
 ```
 
-访问 http://localhost:5174 （开发服务器固定端口）。
+访问 http://localhost:5173 （开发服务器固定端口；5174 保留给启动脚本的生产版本）。
 
 ## 最终用户本地运行
 
@@ -54,13 +54,15 @@ npm run dev
 
 要求：系统装有 Python 3 或 Node.js 任一即可。
 
+脚本会优先调用项目里的 `serve_dist.py`（纯标准库），它在 `http.server` 之上补了两件事：刷新 `/accounts` 这类子页面不会 404（SPA 回退），以及 `index.html` / `sw.js` 不走缓存（否则 Service Worker 会一直显示旧页面）。没有该脚本时自动退回内置静态服务器。
+
 > 开发者发布新版本：推送 tag 即可自动构建并发布安装包，例如 `git tag v0.1.1 && git push origin v0.1.1`（见 `.github/workflows/release.yml`）。
 
 ## 常用脚本
 
 | 命令 | 说明 |
 | --- | --- |
-| `npm run dev` | 启动开发服务器（端口 5174） |
+| `npm run dev` | 启动开发服务器（端口 5173） |
 | `npm run build` | 类型检查 + 生产构建（输出到 `dist/`） |
 | `npm run preview` | 本地预览生产构建 |
 | `npm test` | 运行单元测试（Vitest） |

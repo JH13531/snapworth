@@ -8,8 +8,10 @@
 # 换行转换，按原始字节存取（-text）。
 *.bat -text
 
-# Shell 脚本在 Linux/macOS 上执行，必须是 LF。
+# Shell / Python 脚本可能在 Linux/macOS 上执行，必须是 LF
+# （serve_dist.py 带 shebang，CRLF 会让首行的解释器路径带上 \r）。
 *.sh text eol=lf
+*.py text eol=lf
 
 # 二进制资源不做任何处理。
 *.png binary

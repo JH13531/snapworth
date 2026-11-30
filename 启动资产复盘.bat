@@ -29,10 +29,24 @@ goto :end
 netstat -ano | findstr /c:":5174 " | findstr LISTENING >nul 2>&1
 if not errorlevel 1 goto :busy
 
-rem 优先用 Python 自带的静态服务器（无需安装任何东西），其次用 npx serve
+rem 优先用自带的 serve_dist.py：它在 http.server 之上补了 SPA 回退
+rem （刷新 /accounts 这类子页面不会 404）和缓存分区（免得 Service Worker
+rem 一直拿旧页面）。老发行包没有这个脚本时，退回内置静态服务器。
 set "SERVER_CMD="
-where py >nul 2>&1
-if not errorlevel 1 set "SERVER_CMD=py -3 -m http.server 5174 --bind 127.0.0.1 --directory dist"
+if exist "serve_dist.py" (
+  where py >nul 2>&1
+  if not errorlevel 1 set "SERVER_CMD=py -3 serve_dist.py 5174"
+)
+if not defined SERVER_CMD (
+  if exist "serve_dist.py" (
+    where python >nul 2>&1
+    if not errorlevel 1 set "SERVER_CMD=python serve_dist.py 5174"
+  )
+)
+if not defined SERVER_CMD (
+  where py >nul 2>&1
+  if not errorlevel 1 set "SERVER_CMD=py -3 -m http.server 5174 --bind 127.0.0.1 --directory dist"
+)
 if not defined SERVER_CMD (
   where python >nul 2>&1
   if not errorlevel 1 set "SERVER_CMD=python -m http.server 5174 --bind 127.0.0.1 --directory dist"

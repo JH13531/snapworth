@@ -32,7 +32,11 @@ export default defineConfig({
     __APP_VERSION__: JSON.stringify(pkg.version),
   },
   server: {
-    port: 5174,
+    // 开发服务器固定 5173：5174 留给「启动资产复盘.bat/.sh」的生产 dist 静态服务。
+    // 两者必须分端口——同一个 origin 下，开发模式注册的 dev-sw.js 会接管
+    // 生产页面的 navigation，把缓存的开发版 index.html（引用 /src/main.tsx）
+    // 返回给浏览器，导致 dist 版本白屏。
+    port: 5173,
     strictPort: true,
   },
   plugins: [
