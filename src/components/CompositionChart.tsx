@@ -1,9 +1,10 @@
 import EChart from '@/components/EChart'
-import { useMemo, useState } from 'react'
+import { useMemo, useState, useEffect, useRef } from 'react'
 import type { Account, SubAccount, Snapshot, ExchangeRate } from '@/types'
 import { rateFor, buildSnapshotMap, formatMoney } from '@/lib/money'
 import { chartColorAt } from '@/lib/palette'
-import { categoryLabel, subAccountName, subAccountIcon, subAccountColor } from '@/types'
+import { currencyDef, currencyName } from '@/lib/currency'
+import { categoryLabel, subAccountIcon, subAccountColor } from '@/types'
 import { Icon } from '@/components/Icon'
 import { Link } from 'react-router-dom'
 import { ChevronLeft } from 'lucide-react'
@@ -19,21 +20,34 @@ interface Props {
   base: string
   hide: boolean
   type?: 'asset' | 'liability'
+  /** 首层按什么分组：分类（默认）或币种 */
+  groupBy?: 'category' | 'currency'
   focusCat?: string | null
   focusAccount?: string | null
   onClearFocus?: () => void
+  /** 下钻状态变化：外部据此决定是否展示「缺汇率影响占比」这类首层提示 */
+  onDrillChange?: (drilled: boolean) => void
 }
 
-export default function CompositionChart({ accounts, subAccounts = [], snapshots, rates, month, base, hide, type = 'asset', focusCat, focusAccount, onClearFocus }: Props) {
+export default function CompositionChart({ accounts, subAccounts = [], snapshots, rates, month, base, hide, type = 'asset', groupBy = 'category', focusCat, focusAccount, onClearFocus, onDrillChange }: Props) {
   const { t } = useTranslation()
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null)
   const hasSubs = subAccounts.length > 0
+  const isCurrency = groupBy === 'currency'
 
   // 双筛选：分类焦点直接下钻；账户焦点下钻到其所属分类并高亮该账户
+  // 币种分组下这两个焦点不适用（分析页的币种视图由 CurrencyComposition 承担）
   const focusAccountId = focusAccount || null
-  const focusCategory =
-    focusCat || (focusAccount ? accounts.find((a) => a.id === focusAccount)?.category ?? null : null)
-  const drilledCategory = focusCategory ?? selectedCategory
+  const focusCategory = isCurrency
+    ? null
+    : focusCat || (focusAccount ? accounts.find((a) => a.id === focusAccount)?.category ?? null : null)
+  /** 当前下钻的分组键：分类模式下是分类 key，币种模式下是币种代码 */
+  const drilledKey = focusCategory ?? selectedCategory
+
+  // 回调放进 ref，避免外部传内联函数时每次渲染都触发一次通知
+  const drillCbRef = useRef(onDrillChange)
+  drillCbRef.current = onDrillChange
+  useEffect(() => { drillCbRef.current?.(!!drilledKey) }, [drilledKey])
 
   const accountMap = useMemo(() => {
     const m = new Map<string, Account>()
@@ -42,7 +56,8 @@ export default function CompositionChart({ accounts, subAccounts = [], snapshots
   }, [accounts])
 
   const { catData } = useMemo(() => {
-    const catMap = new Map<string, Decimal>()
+    // original 只在币种分组下有意义（同一币种内可以直接相加），用于 tooltip 展示原币与汇率
+    const catMap = new Map<string, { value: Decimal; original: Decimal; name: string }>()
     const snapMap = buildSnapshotMap(snapshots)
     const units = hasSubs ? subAccounts : accounts
     for (const unit of units) {
@@ -54,25 +69,39 @@ export default function CompositionChart({ accounts, subAccounts = [], snapshots
         ? snapMap.get(snapKey)
         : snapMap.get(snapKey) ?? snapMap.get(`${accId}|${month}`)
       if (!snap) continue
-      const rate = rateFor(rates, snap.currency ?? unit.currency, month, base)
+      const currency = snap.currency ?? unit.currency
+      const rate = rateFor(rates, currency, month, base)
       if (!rate) continue
       const val = new Decimal(snap.balance).mul(rate)
-      catMap.set(unit.category, (catMap.get(unit.category) ?? new Decimal(0)).add(val))
+      const key = isCurrency ? currency : unit.category
+      const name = isCurrency ? `${currencyName(currencyDef(currency))} ${currency}` : categoryLabel(unit.category)
+      const prev = catMap.get(key)
+      catMap.set(key, {
+        value: (prev?.value ?? new Decimal(0)).add(val),
+        original: (prev?.original ?? new Decimal(0)).add(new Decimal(snap.balance)),
+        name,
+      })
     }
     const data = [...catMap.entries()]
-      .map(([key, val]) => ({ name: categoryLabel(key), value: val.toNumber(), key }))
+      .map(([key, v]) => ({
+        name: v.name,
+        value: v.value.toNumber(),
+        key,
+        original: isCurrency ? v.original.toNumber() : undefined,
+      }))
       .filter((d) => d.value > 0)
       .sort((a, b) => b.value - a.value)
     return { catData: data }
-  }, [accounts, subAccounts, hasSubs, snapshots, rates, month, base, type])
+  }, [accounts, subAccounts, hasSubs, snapshots, rates, month, base, type, isCurrency])
 
-  const itemList = useMemo(() => {
-    if (!drilledCategory) return []
+  const { itemList, zeroCount } = useMemo(() => {
+    if (!drilledKey) return { itemList: [], zeroCount: 0 }
     const snapMap = buildSnapshotMap(snapshots)
     const list: { id: string; name: string; accountId: string; value: Decimal; icon: string; color: string }[] = []
+    const zeroAccounts = new Set<string>()
     const units = hasSubs ? subAccounts : accounts
     for (const unit of units) {
-      if (unit.category !== drilledCategory || unit.type !== type || unit.archived || !unit.include_in_networth) continue
+      if (unit.type !== type || unit.archived || !unit.include_in_networth) continue
       const accId = hasSubs ? (unit as SubAccount).account_id : (unit as Account).id
       const subId = hasSubs ? (unit as SubAccount).id : undefined
       const snapKey = subId ? `${accId}|${month}|${subId}` : `${unit.id}|${month}`
@@ -80,16 +109,37 @@ export default function CompositionChart({ accounts, subAccounts = [], snapshots
         ? snapMap.get(snapKey)
         : snapMap.get(snapKey) ?? snapMap.get(`${accId}|${month}`)
       if (!snap) continue
-      const rate = rateFor(rates, snap.currency ?? unit.currency, month, base)
+      const currency = snap.currency ?? unit.currency
+      const rate = rateFor(rates, currency, month, base)
       if (!rate) continue
+      // 先判定是否属于当前下钻的分组，再做后续取值（币种模式下 currency 取自快照）
+      if (isCurrency ? currency !== drilledKey : unit.category !== drilledKey) continue
       const account = accountMap.get(accId)
-      const name = hasSubs ? subAccountName(unit as SubAccount, accountMap.get(accId)?.name) : (unit as Account).name
+      // 明细是跨主账户平铺的，名字必须带主账户：「活期」「余额」这类通用名很常见，
+      // 只显示子账户名就会出现几行一模一样的标签，金额不同却分不清是谁的。
+      const ownName = hasSubs
+        ? ((unit as SubAccount).name || categoryLabel(unit.category))
+        : (unit as Account).name
+      const name = hasSubs && account?.name && account.name !== ownName
+        ? `${account.name} · ${ownName}`
+        : ownName
       const icon = hasSubs ? subAccountIcon(unit as SubAccount) : (unit as Account).icon
       const color = hasSubs ? subAccountColor(unit as SubAccount, account?.color) : (unit as Account).color
-      list.push({ id: unit.id, name, accountId: accId, value: new Decimal(snap.balance).mul(rate), icon, color })
+      // 币种模式下各笔已是同一币种，直接用原币金额（不经汇率），避免汇率误差叠加
+      const value = isCurrency ? new Decimal(snap.balance) : new Decimal(snap.balance).mul(rate)
+      // 余额为 0 的账户不进明细：它对占比没有任何贡献，只会让列表堆满 ¥0.00；
+      // 数量单独提示，避免用户误以为「账户丢了」。
+      if (value.isZero()) {
+        zeroAccounts.add(accId)
+        continue
+      }
+      list.push({ id: unit.id, name, accountId: accId, value, icon, color })
     }
-    return list.sort((a, b) => b.value.toNumber() - a.value.toNumber())
-  }, [drilledCategory, accounts, subAccounts, hasSubs, accountMap, snapshots, rates, month, base, type])
+    return { itemList: list.sort((a, b) => b.value.toNumber() - a.value.toNumber()), zeroCount: zeroAccounts.size }
+  }, [drilledKey, accounts, subAccounts, hasSubs, accountMap, snapshots, rates, month, base, type, isCurrency])
+
+  /** 下钻层的金额币种：币种模式用该币种原币，分类模式折算为基准币种 */
+  const itemCurrency = isCurrency && drilledKey ? drilledKey : base
 
   const categoryTotal = itemList.reduce((s, x) => s + x.value.toNumber(), 0)
 
@@ -97,8 +147,20 @@ export default function CompositionChart({ accounts, subAccounts = [], snapshots
     const data = catData.map((d, i) => ({ ...d, itemStyle: { color: chartColorAt(i) } }))
     return {
       tooltip: {
-        formatter: (p: { name: string; value: number; percent: number }) =>
-          `<b>${p.name}</b><br/>${hide ? '****' : formatMoney(p.value, base)} (${p.percent}%)`,
+        formatter: (p: {
+          name: string
+          value: number
+          percent: number
+          data?: { key?: string; original?: number }
+        }) => {
+          const head = `<b>${p.name}</b><br/>${hide ? '****' : formatMoney(p.value, base)} (${p.percent}%)`
+          const orig = p.data?.original
+          const code = p.data?.key
+          // 币种分组下补一行原币与汇率：折算后的数字看不出「我到底有多少美元」
+          if (!isCurrency || orig == null || !code || orig === 0) return head
+          const detail = `${t('currency.original')} ${hide ? '****' : formatMoney(orig, code)} · ${t('currency.rate')} ${(p.value / orig).toFixed(4)}`
+          return `${head}<br/><span style="color:#94a3b8">${detail}</span>`
+        },
       },
       series: [{
         type: 'pie',
@@ -130,7 +192,7 @@ export default function CompositionChart({ accounts, subAccounts = [], snapshots
         },
       }],
     }
-  }, [catData, base, hide])
+  }, [catData, base, hide, isCurrency, t])
 
   if (catData.length === 0) {
     return (
@@ -140,17 +202,18 @@ export default function CompositionChart({ accounts, subAccounts = [], snapshots
     )
   }
 
-  if (drilledCategory) {
+  if (drilledKey) {
     const backToFocus = !!(focusCat || focusAccount)
+    const drillLabel = isCurrency ? `${currencyName(currencyDef(drilledKey))} ${drilledKey}` : categoryLabel(drilledKey)
     return (
       <div>
         <button
           onClick={() => (backToFocus ? onClearFocus?.() : setSelectedCategory(null))}
           className="flex items-center gap-1 text-sm text-brand-600 mb-3 -ml-1"
         >
-          <ChevronLeft size={16} /> {categoryLabel(drilledCategory)}
+          <ChevronLeft size={16} /> {drillLabel}
         </button>
-        <div className="text-xs text-slate-400 mb-2">{t('composition.total')} {formatMoney(categoryTotal, base, hide)}</div>
+        <div className="text-xs text-slate-400 mb-2">{t('composition.total')} {formatMoney(categoryTotal, itemCurrency, hide)}</div>
         <div className="max-h-60 overflow-y-auto">
           {itemList.map((item) => {
             const isFocus = item.accountId === focusAccountId
@@ -167,13 +230,18 @@ export default function CompositionChart({ accounts, subAccounts = [], snapshots
                 <Icon name={item.icon} size={16} />
               </div>
               <div className="flex-1 text-sm truncate">{item.name}</div>
-              <div className="text-sm tabular-nums font-medium">{formatMoney(item.value, base, hide)}</div>
+              <div className="text-sm tabular-nums font-medium">{formatMoney(item.value, itemCurrency, hide)}</div>
             </Link>
             )
           })}
         </div>
         {itemList.length === 0 && (
           <div className="py-4 text-center text-slate-400 text-sm">{t('common.no_data')}</div>
+        )}
+        {zeroCount > 0 && (
+          <div className="pt-2 text-[11px] text-slate-400">
+            {t('composition.zero_omitted', { count: zeroCount })}
+          </div>
         )}
       </div>
     )

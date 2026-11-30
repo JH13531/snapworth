@@ -65,6 +65,9 @@ const en = {
   'dashboard.go_record': 'Record this month →',
 
   'dashboard.net_worth_trend': 'Net Worth Trend',
+  'dashboard.monthly_avg': 'Monthly avg',
+  'dashboard.annualized': 'Per year',
+  'dashboard.growth_hint': 'Based on the last {points} recorded months spanning {months}; per year = monthly × 12',
 
   'dashboard.asset_composition': 'Asset Composition',
   'dashboard.liability_composition': 'Debt Composition',
@@ -234,7 +237,7 @@ const en = {
 
   'settings.invert_color': 'Change colors',
 
-  'settings.invert_color_desc': 'Red for gains (Chinese convention). Turn off for green = up.',
+  'settings.invert_color_desc': 'Red for gains (Chinese convention)',
 
   'settings.language': 'Language',
 
@@ -311,7 +314,7 @@ const en = {
 
   'analytics.top_changes': 'Top Movers',
 
-  'analytics.balance_flow': 'Funds Flow',
+  'analytics.composition_detail': 'Composition detail',
 
 
 
@@ -550,6 +553,7 @@ const en = {
   'account_edit.suffix_credit_card': ' Credit Card',
   'account_edit.suffix_debit_card': ' Debit Card',
   'account_edit.need_one_subaccount': 'At least one sub-account is required',
+  'account_edit.duplicate_name': 'An account named “{name}” already exists',
   'account_edit.account_deleted': 'Account deleted',
   'accounts.not_included': 'Excluded from net worth',
   'common.saved': 'Saved',
@@ -673,6 +677,7 @@ const en = {
   'chart.liability': 'Liabilities',
   'chart.not_recorded': 'Not recorded',
   'chart.fill': 'Click to fill in',
+  'chart.vs_prev': 'vs last',
 
   // Account detail
   'account_detail.liability_suffix': ' · Liability',
@@ -680,6 +685,7 @@ const en = {
   // Composition chart
   'composition.no_data_type': 'No {type} data',
   'composition.total': 'Total',
+  'composition.zero_omitted': '{count} account(s) with zero balance, not listed',
 
   // Common
   'common.no_data': 'No data',
@@ -712,6 +718,23 @@ const en = {
   'composition_shift.collapse': 'Collapse',
   'composition_shift.no_data': 'No asset data in either month',
 
+  // Currency composition (analytics currency tab)
+  'currency.title': 'Share by currency',
+  'currency.all': 'All currencies',
+  'currency.group_category': 'By category',
+  'currency.group_currency': 'By currency',
+  'currency.group_hint': 'A single currency is selected, so category is the only grouping',
+  'currency.subtitle': 'Share after conversion; hover for the original amount and rate, tap a slice for detail',
+  'currency.original': 'Original',
+  'currency.rate': 'Rate',
+  'currency.base_rate': 'Base currency',
+  'currency.total': 'Total',
+  'currency.original_total': 'Total in this currency',
+  'currency.inside_subtitle': 'Category breakdown in the original currency, no conversion',
+  'currency.missing_title': '{count} accounts have no exchange rate and are excluded',
+  'currency.missing_action': 'Add exchange rates',
+  'currency.filter_missing_rate': 'No exchange rate for {currency} this month, so amounts cannot be converted',
+
   // Common
   'common.all': 'All',
   'common.drag_reorder': 'Drag to reorder',
@@ -742,9 +765,7 @@ const en = {
   'accounts.not_counted': ' · Excluded',
 
   // Sankey diagram
-  'sankey.total_assets': 'Total assets',
-  'sankey.total_liabilities': 'Total liabilities',
-  'sankey.amount': 'Amount',
+  'flow.total': 'Total',
 
   // Category trend chart
   'category_trend.empty': 'No category trend data yet',
@@ -965,7 +986,10 @@ const en = {
   'compare.change': 'Change',
   'compare.change_pct': 'Change %',
   'compare.cagr': 'Annualized (CAGR)',
-  'compare.cagr_between': 'CAGR {from} → {to}',
+  'compare.monthly': 'Monthly growth',
+  'compare.cagr_sub': 'Annualized {rate} (extrapolated from {months} mo)',
+  'compare.monthly_formula': 'Monthly = (End ÷ Start)^(1 ÷ Months) − 1',
+  'compare.between': '{from} → {to}',
   'compare.cagr_formula_title': 'How it’s calculated',
   'compare.cagr_formula': 'CAGR = (End net worth ÷ Start net worth)^(12 ÷ Months) − 1',
   'compare.cagr_formula_hint': 'Assumes this month’s growth compounds for a full year; short spans magnify the rate — reference only.',

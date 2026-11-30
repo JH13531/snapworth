@@ -424,6 +424,18 @@ export default function AccountEditPage() {
       toast(t('account_edit.need_one_subaccount'), 'error')
       return
     }
+    // 主账户名全局唯一：账户列表、筛选器、下钻明细都靠名字辨认，
+    // 两个「招商银行」在 UI 上完全无法区分。子账户允许同名（多个「活期」很常见）。
+    // 原名未改动时跳过校验 —— 历史数据里已经重名的账户，不该连改个颜色都被卡住。
+    const trimmedName = name.trim()
+    const nameUnchanged = !!existing && existing.name.trim() === trimmedName
+    if (!nameUnchanged) {
+      const others = await db.accounts.toArray()
+      if (others.some((a) => a.id !== id && a.name.trim() === trimmedName)) {
+        toast(t('account_edit.duplicate_name', { name: trimmedName }), 'error')
+        return
+      }
+    }
     const now = new Date().toISOString()
 
     if (isNew) {

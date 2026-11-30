@@ -26,12 +26,22 @@ export default function EChart({ option, style, className, onEvents, onChartRead
     chartRef.current = chart
     onChartReady?.(chart)
 
-    const onResize = () => chart.resize()
+    const onResize = () => {
+      // 容器已从 DOM 移除或尚未布局时宽高为 0，此时 resize 会让 sankey 等
+      // 依赖坐标系的图算出 null 尺寸并抛错，直接跳过。
+      const el = containerRef.current
+      if (!el || el.clientWidth === 0 || el.clientHeight === 0) return
+      chart.resize()
+    }
     window.addEventListener('resize', onResize)
 
     return () => {
       window.removeEventListener('resize', onResize)
-      chart.dispose()
+      try {
+        chart.dispose()
+      } catch {
+        // 动画帧里被销毁时 echarts 内部可能抛错，卸载阶段不该因此崩溃
+      }
       chartRef.current = null
     }
   }, [])

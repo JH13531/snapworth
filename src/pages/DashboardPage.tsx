@@ -4,9 +4,9 @@ import { PenLine, ChevronRight, TrendingUp, TrendingDown, Minus, Shield, Target,
 import { useAccountsWithReady, useSubAccountsWithReady, useSnapshots, useExchangeRates } from '@/hooks/useData'
 import { useSettingsStore } from '@/store/settings'
 import { needsBackupReminder, daysSinceBackup } from '@/lib/backup-health'
-import { summarizeMonth, formatMoney, pctChange, allMonths, buildSnapshotMap, snapCurrency, nearestPriorMonth, resolveChartRange } from '@/lib/money'
+import { summarizeMonth, summarizeMonthByCurrency, formatMoney, pctChange, allMonths, buildSnapshotMap, snapCurrency, nearestPriorMonth, resolveChartRange } from '@/lib/money'
 import { currentMonth, prevMonth, formatMonth, missingMonths } from '@/lib/date'
-import { projectGoal, type NetWorthPoint } from '@/lib/projection'
+import { projectGoal, computeGrowthRate, type NetWorthPoint } from '@/lib/projection'
 import NetWorthChart from '@/components/NetWorthChart'
 import CompositionChart from '@/components/CompositionChart'
 import AnimatedNumber from '@/components/AnimatedNumber'
@@ -39,6 +39,16 @@ export default function DashboardPage() {
   const [chartRange, setChartRange] = useState<number | 'year' | undefined>(12)
   /** 构成图看资产还是负债：无负债的用户只显示资产，切换器也不出现 */
   const [compType, setCompType] = useState<'asset' | 'liability'>('asset')
+  /** 构成图的第一个维度：按分类（默认）还是按币种 */
+  const [compGroupBy, setCompGroupBy] = useState<'category' | 'currency'>('category')
+  /** 已下钻到某个币种/分类时，缺汇率提示不再适用（占比分母已变） */
+  const [compDrilled, setCompDrilled] = useState(false)
+
+  // 按币种时必须知道有多少持仓因缺汇率而未被计入，否则饼图会「看起来很正常地少一块」
+  const compMissing = useMemo(() => {
+    if (compGroupBy !== 'currency') return []
+    return summarizeMonthByCurrency(accounts, snapshots, rates, month, base, compType, subAccounts).missing
+  }, [compGroupBy, accounts, snapshots, rates, month, base, compType, subAccounts])
 
   const snapMap = useMemo(() => buildSnapshotMap(snapshots), [snapshots])
   const hasCurrentMonthData = subAccounts.some((sa) => !sa.archived && sa.include_in_networth && snapMap.has(`${sa.account_id}|${month}|${sa.id}`))
@@ -138,6 +148,9 @@ export default function DashboardPage() {
       networth: summarizeMonth(accounts, snapshots, rates, m, base, subAccounts).networth,
     }))
   }, [months, accounts, subAccounts, snapshots, rates, base])
+
+  // 月均/年化增速：不依赖目标，所有人可见。目标卡里的预测只在设了目标时才算。
+  const growth = useMemo(() => computeGrowthRate(netWorthSeries, 12), [netWorthSeries])
 
   const projection = useMemo(
     () => (goalInfo && !goalInfo.achieved ? projectGoal(netWorthSeries, goalInfo.remaining, 12) : null),
@@ -422,6 +435,22 @@ export default function DashboardPage() {
               ))}
             </div>
           </div>
+          {growth && (
+            <div
+              className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 text-xs mb-1"
+              title={t('dashboard.growth_hint', { months: growth.spanMonths, points: growth.dataPoints })}
+            >
+              <span className="text-slate-400">{t('dashboard.monthly_avg')}</span>
+              <span className="font-medium tabular-nums text-slate-600 dark:text-slate-300">
+                {growth.monthlyRate.gt(0) ? '+' : ''}{formatMoney(growth.monthlyRate, base, hide)}
+              </span>
+              <span className="text-slate-300 dark:text-slate-600">·</span>
+              <span className="text-slate-400">{t('dashboard.annualized')}</span>
+              <span className="font-medium tabular-nums text-slate-600 dark:text-slate-300">
+                {growth.monthlyRate.gt(0) ? '+' : ''}{formatMoney(growth.monthlyRate.mul(12), base, hide)}
+              </span>
+            </div>
+          )}
           <NetWorthChart
             onMonthClick={(m) => navigate(`/review/${m}`)}
             onMonthFill={(m) => navigate(`/entry/${m}`)}
@@ -459,30 +488,48 @@ export default function DashboardPage() {
         </div>
 
         <div className="card p-4 lg:p-5">
-          <div className="flex items-center justify-between mb-2">
-            <h2 className="font-semibold">
+          <div className="flex items-center justify-between gap-2 mb-2 flex-wrap">
+            <h2 className="font-semibold shrink-0">
               {compType === 'asset' ? t('dashboard.asset_composition') : t('dashboard.liability_composition')}
             </h2>
-            {hasLiabilities && (
+            <div className="flex items-center gap-2 shrink-0">
+              {hasLiabilities && (
+                <div className="flex items-center rounded-md bg-slate-100 dark:bg-slate-800 p-0.5">
+                  {(['asset', 'liability'] as const).map((k) => (
+                    <button
+                      key={k}
+                      onClick={() => setCompType(k)}
+                      className={`px-2 py-0.5 text-xs rounded-md transition-colors ${
+                        compType === k
+                          ? 'bg-white dark:bg-slate-700 text-slate-700 dark:text-slate-200 shadow-sm'
+                          : 'text-slate-400 hover:text-slate-600 dark:hover:text-slate-300'
+                      }`}
+                    >
+                      {t(k === 'asset' ? 'accounts.asset' : 'accounts.liability')}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {hasLiabilities && <span className="w-px h-3 bg-slate-200 dark:bg-slate-700" />}
               <div className="flex items-center rounded-md bg-slate-100 dark:bg-slate-800 p-0.5">
-                {(['asset', 'liability'] as const).map((k) => (
+                {(['category', 'currency'] as const).map((g) => (
                   <button
-                    key={k}
-                    onClick={() => setCompType(k)}
+                    key={g}
+                    onClick={() => setCompGroupBy(g)}
                     className={`px-2 py-0.5 text-xs rounded-md transition-colors ${
-                      compType === k
+                      compGroupBy === g
                         ? 'bg-white dark:bg-slate-700 text-slate-700 dark:text-slate-200 shadow-sm'
                         : 'text-slate-400 hover:text-slate-600 dark:hover:text-slate-300'
                     }`}
                   >
-                    {t(k === 'asset' ? 'accounts.asset' : 'accounts.liability')}
+                    {t(g === 'category' ? 'currency.group_category' : 'currency.group_currency')}
                   </button>
                 ))}
               </div>
-            )}
+            </div>
           </div>
           <CompositionChart
-            key={compType}
+            key={`${compType}-${compGroupBy}`}
             accounts={accounts}
             subAccounts={subAccounts}
             snapshots={snapshots}
@@ -491,7 +538,19 @@ export default function DashboardPage() {
             base={base}
             hide={hide}
             type={compType}
+            groupBy={compGroupBy}
+            onDrillChange={setCompDrilled}
           />
+          {compMissing.length > 0 && !compDrilled && (
+            <Link
+              to="/settings/rates"
+              className="mt-2 flex items-baseline gap-1.5 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200/60 dark:border-amber-900/40 px-3 py-2 text-[11px] text-amber-700 dark:text-amber-300"
+            >
+              <AlertCircle size={12} className="shrink-0 self-center" />
+              <span className="flex-1">{t('currency.missing_title', { count: compMissing.length })}</span>
+              <span className="underline underline-offset-2 shrink-0">{t('currency.missing_action')}</span>
+            </Link>
+          )}
         </div>
 
       </div>

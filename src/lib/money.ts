@@ -258,6 +258,59 @@ export function pctChange(current: Decimal, previous: Decimal): Decimal | null {
   return current.sub(previous).div(previous.abs()).mul(100)
 }
 
+/** 一个「本月计入统计」的单元，币种与汇率都已解析好。rate 为 null 表示缺汇率。 */
+export interface ResolvedUnit {
+  account_id: string
+  sub_account_id?: string
+  category: string
+  currency: string
+  /** 原币余额 */
+  balance: Decimal
+  /** 折算成基准币种的比率；缺汇率时为 null */
+  rate: Decimal | null
+}
+
+/**
+ * 遍历某月参与统计的所有单元。
+ *
+ * 这是「哪些钱算进本月」的唯一实现：分类汇总、账户变动、币种汇总都走这里，
+ * 保证三处的口径不会各说各话。汇率缺失时回调收到 rate = null，**不在这里丢弃**，
+ * 由调用方决定是跳过还是记进「缺汇率」清单。
+ */
+function forEachResolvedUnit(
+  accounts: Account[],
+  snapshots: Snapshot[],
+  rates: ExchangeRate[],
+  month: string,
+  base: string,
+  type: 'asset' | 'liability',
+  subAccounts: SubAccount[],
+  cb: (u: ResolvedUnit) => void,
+): void {
+  const snapMap = buildSnapshotMap(snapshots)
+  for (const unit of buildSummaryUnits(accounts, subAccounts)) {
+    if (unit.type !== type || !unit.include_in_networth) continue
+    // 归档账户：归档月份之前仍计入，归档月及之后不计入
+    if (unit.archived && unit.archived_at && month >= unit.archived_at) continue
+    const snapKey = unit.sub_account_id
+      ? `${unit.account_id}|${month}|${unit.sub_account_id}`
+      : `${unit.id}|${month}`
+    const snap = unit.sub_account_id
+      ? snapMap.get(snapKey)
+      : snapMap.get(snapKey) ?? snapMap.get(`${unit.account_id}|${month}`)
+    if (!snap || !snap.balance) continue
+    const currency = snap.currency ?? unit.currency
+    cb({
+      account_id: unit.account_id,
+      sub_account_id: unit.sub_account_id,
+      category: unit.category,
+      currency,
+      balance: new Decimal(snap.balance),
+      rate: rateFor(rates, currency, month, base),
+    })
+  }
+}
+
 /**
  * 按「分类 → 账户」两级汇总某月某类型的金额（已折算为基准币种）。
  * 返回 Map<categoryKey, Map<accountId, totalValueInBaseCurrency>>
@@ -275,32 +328,16 @@ function collectByCategoryAccount(
   subAccounts?: SubAccount[],
 ): Map<string, Map<string, Decimal>> {
   const out = new Map<string, Map<string, Decimal>>()
-  const snapMap = buildSnapshotMap(snapshots)
-  const units = buildSummaryUnits(accounts, subAccounts ?? [])
-
-  for (const unit of units) {
-    if (unit.type !== type || !unit.include_in_networth) continue
-    // 归档账户：归档月份之前仍计入，归档月及之后不计入
-    if (unit.archived && unit.archived_at && month >= unit.archived_at) continue
-    const snapKey = unit.sub_account_id
-      ? `${unit.account_id}|${month}|${unit.sub_account_id}`
-      : `${unit.id}|${month}`
-    const snap = unit.sub_account_id
-      ? snapMap.get(snapKey)
-      : snapMap.get(snapKey) ?? snapMap.get(`${unit.account_id}|${month}`)
-    if (!snap || !snap.balance) continue
-    const currency = snap.currency ?? unit.currency
-    const rate = rateFor(rates, currency, month, base)
-    if (!rate) continue
-    const val = new Decimal(snap.balance).mul(rate)
-    let byAccount = out.get(unit.category)
+  forEachResolvedUnit(accounts, snapshots, rates, month, base, type, subAccounts ?? [], (u) => {
+    if (!u.rate) return
+    const val = u.balance.mul(u.rate)
+    let byAccount = out.get(u.category)
     if (!byAccount) {
       byAccount = new Map<string, Decimal>()
-      out.set(unit.category, byAccount)
+      out.set(u.category, byAccount)
     }
-    byAccount.set(unit.account_id, (byAccount.get(unit.account_id) ?? new Decimal(0)).add(val))
-  }
-
+    byAccount.set(u.account_id, (byAccount.get(u.account_id) ?? new Decimal(0)).add(val))
+  })
   return out
 }
 
@@ -341,6 +378,105 @@ export function summarizeMonthByCategoryAndAccount(
   subAccounts?: SubAccount[],
 ): Map<string, Map<string, Decimal>> {
   return collectByCategoryAccount(accounts, snapshots, rates, month, base, type, subAccounts)
+}
+
+/** 某个币种下的一笔持仓（金额同时给出原币与折算值）。 */
+export interface CurrencyHolding {
+  account_id: string
+  account_name: string
+  category: string
+  /** 原币余额 */
+  balance: Decimal
+  /** 折算为基准币种后的金额 */
+  value: Decimal
+}
+
+export interface CurrencyBucket {
+  currency: string
+  /** 该币种原币合计 */
+  original: Decimal
+  /** 折算为基准币种的合计 */
+  value: Decimal
+  /** 该币种下的持仓，按折算值降序 */
+  holdings: CurrencyHolding[]
+}
+
+/** 因缺汇率而无法计入占比的持仓。单独列出，避免它们从图上静默消失。 */
+export interface CurrencyMissing {
+  account_id: string
+  account_name: string
+  category: string
+  currency: string
+  /** 原币余额，无从折算 */
+  balance: Decimal
+}
+
+export interface CurrencySummary {
+  /** 按折算值降序 */
+  buckets: CurrencyBucket[]
+  missing: CurrencyMissing[]
+  /** 所有已折算币种的合计（= 基准币种口径的本月总额） */
+  total: Decimal
+}
+
+/**
+ * 按币种汇总某月某类型的金额。
+ *
+ * 两种口径都在这里：`value` 是折算成基准币种后的金额（用于跨币种占比，可加总），
+ * `balance` 是原币金额（用于同币种内部占比，不经过汇率）。
+ *
+ * 缺汇率的持仓不做静默丢弃 —— 记进 missing，由 UI 明确提示。
+ */
+export function summarizeMonthByCurrency(
+  accounts: Account[],
+  snapshots: Snapshot[],
+  rates: ExchangeRate[],
+  month: string,
+  base: string,
+  type: 'asset' | 'liability',
+  subAccounts?: SubAccount[],
+): CurrencySummary {
+  const nameOf = new Map(accounts.map((a) => [a.id, a.name]))
+  const byCurrency = new Map<string, CurrencyBucket>()
+  const missing: CurrencyMissing[] = []
+
+  forEachResolvedUnit(accounts, snapshots, rates, month, base, type, subAccounts ?? [], (u) => {
+    const accountName = nameOf.get(u.account_id) ?? ''
+    if (!u.rate) {
+      missing.push({
+        account_id: u.account_id,
+        account_name: accountName,
+        category: u.category,
+        currency: u.currency,
+        balance: u.balance,
+      })
+      return
+    }
+    const value = u.balance.mul(u.rate)
+    let bucket = byCurrency.get(u.currency)
+    if (!bucket) {
+      bucket = { currency: u.currency, original: new Decimal(0), value: new Decimal(0), holdings: [] }
+      byCurrency.set(u.currency, bucket)
+    }
+    bucket.original = bucket.original.add(u.balance)
+    bucket.value = bucket.value.add(value)
+    bucket.holdings.push({
+      account_id: u.account_id,
+      account_name: accountName,
+      category: u.category,
+      balance: u.balance,
+      value,
+    })
+  })
+
+  const buckets = [...byCurrency.values()]
+  for (const b of buckets) b.holdings.sort((x, y) => y.value.minus(x.value).toNumber())
+  buckets.sort((a, b) => b.value.minus(a.value).toNumber())
+
+  let total = new Decimal(0)
+  for (const b of buckets) total = total.add(b.value)
+
+  return { buckets, missing, total }
 }
 
 /**

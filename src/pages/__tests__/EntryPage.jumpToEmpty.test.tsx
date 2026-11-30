@@ -81,12 +81,13 @@ function renderEntry() {
 }
 
 describe('EntryPage 跳到下一个未填', () => {
+  // 全量并行时首次渲染可能超过 vitest 默认的 5s，单独放宽本例（内部 waitFor 也给到 45s）
   it('目标行位于折叠分组时，应展开该分组并把输入框聚焦到位', async () => {
     renderEntry()
 
     // 前置：折叠分组内的输入框确实不在 DOM 里
-    // 24 个测试文件并行时 jsdom+React 首次渲染可能被拖到数秒，等待上限放宽到 15s
-    await waitFor(() => expect(document.getElementById('entry-input-s1')).not.toBeNull(), { timeout: 15000 })
+    // 24 个测试文件并行时 jsdom+React 首次渲染可能被拖到数秒，等待上限放宽到 45s（实测并行满载时首屏可达 20s+）
+    await waitFor(() => expect(document.getElementById('entry-input-s1')).not.toBeNull(), { timeout: 45000 })
     expect(document.getElementById('entry-input-s2')).toBeNull()
 
     fireEvent.click(screen.getByTitle('跳到下一个未填'))
@@ -95,12 +96,12 @@ describe('EntryPage 跳到下一个未填', () => {
     await waitFor(() => {
       const input = document.getElementById('entry-input-s2') as HTMLInputElement | null
       expect(input).not.toBeNull()
-    }, { timeout: 15000 })
+    }, { timeout: 45000 })
 
     // 聚焦是延迟执行的，避免打断平滑滚动
     await waitFor(
       () => expect(document.activeElement).toBe(document.getElementById('entry-input-s2')),
-      { timeout: 15000 },
+      { timeout: 45000 },
     )
-  })
+  }, 60000)
 })

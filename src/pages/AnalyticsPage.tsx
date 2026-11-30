@@ -1,15 +1,17 @@
 import { useMemo, useState, useRef } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { ChevronLeft, ChevronRight, ChevronDown } from 'lucide-react'
-import { useAccounts, useSubAccountsWithReady, useSnapshotsForMonths, useExchangeRates, useMonthlyReviews, useSnapshots } from '@/hooks/useData'
+import { useAccounts, useSubAccountsWithReady, useExchangeRates, useMonthlyReviews, useSnapshots } from '@/hooks/useData'
 import { useSettingsStore } from '@/store/settings'
 import { summarizeMonth, accountNetChanges, formatMoney, allMonths, assessDebtHealth, summarizeMonthByCategory, pctChange } from '@/lib/money'
 import { categoryLabel } from '@/types'
 import { currentMonth, prevMonth, nextMonth, formatMonth, addMonths } from '@/lib/date'
 import CompositionChart from '@/components/CompositionChart'
+import CurrencyComposition from '@/components/CurrencyComposition'
+import { currencyDef, currencyName } from '@/lib/currency'
 import CategoryTrendChart from '@/components/CategoryTrendChart'
 import { FilterDropdown } from '@/components/FilterDropdown'
-import BalanceSankeyChart from '@/components/BalanceSankeyChart'
+import BalanceFlowChart from '@/components/BalanceFlowChart'
 import DivergingBar from '@/components/DivergingBar'
 import { Icon } from '@/components/Icon'
 import { MonthPicker } from '@/components/MonthPicker'
@@ -31,23 +33,57 @@ export default function AnalyticsPage() {
   const [tab, setTab] = useState<'asset' | 'liability'>('asset')
   const [filterCat, setFilterCat] = useState('') // 空 = 全部分类
   const [filterAccount, setFilterAccount] = useState('') // 空 = 全部账户
-  // 切换资产/负债时重置双筛选，否则筛选项可能不属于当前类型
-  const switchTab = (t2: 'asset' | 'liability') => { setTab(t2); setFilterCat(''); setFilterAccount('') }
+  const [filterCurrency, setFilterCurrency] = useState('') // 空 = 全部币种
+  // 构成图的分组维度：按分类 或 按币种
+  const [groupBy, setGroupBy] = useState<'category' | 'currency'>('category')
+  // 切换资产/负债时重置筛选，否则筛选项可能不属于当前类型
+  const switchTab = (t2: 'asset' | 'liability') => { setTab(t2); setFilterCat(''); setFilterAccount(''); setFilterCurrency('') }
   const [changePage, setChangePage] = useState(0)
   const [changePageSize, setChangePageSize] = useState(5)
   const [changeTab, setChangeTab] = useState<'up' | 'down'>('up')
   const [selectedMonth, setSelectedMonth] = useState(currentMonth())
   const [showMonthPicker, setShowMonthPicker] = useState(false)
   const { t } = useTranslation()
-  const yearStart = `${new Date().getFullYear()}-01`
 
-  // 加载所有快照月份，支持月份切换
-  const allSnapMonths = useMemo(() => {
-    const months = new Set([selectedMonth, prevMonth(selectedMonth), addMonths(selectedMonth, -12), yearStart])
-    for (const r of reviews) { months.add(r.month); months.add(prevMonth(r.month)) }
-    return [...months]
-  }, [selectedMonth, yearStart, reviews])
-  const snapshots = useSnapshotsForMonths(allSnapMonths)
+  // 趋势图要画完整历史。此前按「选中月 / 上月 / 12 个月前 / 年初」裁剪快照，
+  // 导致堆积图只剩两三个数据点（其余月份根本没查出来），所以这里直接用全量。
+  // 页面本来就需要 allSnapshots 来定位首个数据月，没有额外开销。
+  const snapshots = allSnapshots
+
+  // 币种下拉的选项：有子账户时按子账户币种取，否则回退到主账户币种
+  const currencyOptions = useMemo(() => {
+    const set = new Set<string>()
+    if (subAccounts.length > 0) for (const s of subAccounts) set.add(s.currency)
+    else for (const a of accounts) set.add(a.currency)
+    return [...set].sort()
+  }, [accounts, subAccounts])
+
+  /**
+   * 币种筛选直接过滤快照，四个图共用同一份数据源。
+   * 不做在组件内部，是为了避免「构成图筛了、趋势图没筛」这类各算各的。
+   */
+  const filteredSnapshots = useMemo(() => {
+    if (!filterCurrency) return snapshots
+    // 币种在录入时冻结进快照；旧数据没有该字段时回落到子账户/账户当前币种
+    const curOf = new Map<string, string>()
+    for (const s of subAccounts) curOf.set(`${s.account_id}|${s.id}`, s.currency)
+    for (const a of accounts) curOf.set(a.id, a.currency)
+    return snapshots.filter((s) => {
+      const c = s.currency ?? (s.sub_account_id
+        ? curOf.get(`${s.account_id}|${s.sub_account_id}`)
+        : curOf.get(s.account_id))
+      return c === filterCurrency
+    })
+  }, [snapshots, filterCurrency, subAccounts, accounts])
+
+  /**
+   * 筛选到某个币种、但该月（含此前各月）都没有它的汇率时，构成图会是空的。
+   * 那种情况下「本月没有数据」的提示是错的——真实原因是缺汇率，得说清楚。
+   */
+  const filterCurrencyLacksRate = useMemo(() => {
+    if (!filterCurrency || filterCurrency === base) return false
+    return !rates.some((r) => r.currency === filterCurrency && r.month <= selectedMonth)
+  }, [filterCurrency, base, rates, selectedMonth])
 
   const current = useMemo(() => summarizeMonth(accounts, snapshots, rates, selectedMonth, base, subAccounts), [accounts, snapshots, rates, selectedMonth, base])
 
@@ -98,7 +134,7 @@ export default function AnalyticsPage() {
   }, [accounts, snapshots, rates, base, tab, subAccounts])
 
   const focusAccountOptions = useMemo(() => {
-    const present = new Set(snapshots.map((s) => s.account_id))
+    const present = new Set(filteredSnapshots.map((s) => s.account_id))
     // 选中分类后，账户下拉只列出该分类下的账户：
     // 有子账户时按子账户的分类归属账户，否则按账户自身分类
     let catAccountIds: Set<string> | null = null
@@ -118,7 +154,7 @@ export default function AnalyticsPage() {
       .filter((a) => a.type === tab && present.has(a.id))
       .filter((a) => catAccountIds === null || catAccountIds.has(a.id))
       .sort((a, b) => a.sort_order - b.sort_order)
-  }, [accounts, subAccounts, snapshots, tab, filterCat])
+  }, [accounts, subAccounts, filteredSnapshots, tab, filterCat])
 
   // 按子账户聚合各账户当月/上月余额（不能直接按主账户键查快照：
   // 多子账户时该键会被覆盖成「最后一个子账户」的余额，导致变动额失真）
@@ -127,7 +163,7 @@ export default function AnalyticsPage() {
     // 因此各账户贡献之和恒等于净资产变化，可加总核对。
     // filterCat 传入时只统计该分类下的子账户 —— 排行榜因此跟随上方的分类筛选。
     const deltas = accountNetChanges(
-      accounts, subAccounts, snapshots, rates, selectedMonth, prevM, base, filterCat || undefined,
+      accounts, subAccounts, filteredSnapshots, rates, selectedMonth, prevM, base, filterCat || undefined,
     )
     const rows: { account: typeof accounts[number]; diff: Decimal }[] = []
     for (const a of accounts) {
@@ -137,7 +173,7 @@ export default function AnalyticsPage() {
       rows.push({ account: a, diff })
     }
     return rows.sort((a, b) => b.diff.abs().minus(a.diff.abs()).toNumber())
-  }, [accounts, subAccounts, snapshots, rates, selectedMonth, prevM, base, filterCat])
+  }, [accounts, subAccounts, filteredSnapshots, rates, selectedMonth, prevM, base, filterCat])
 
   /** 涨/跌两个页签共用一个刻度，否则切换页签后条长不可比 */
   const maxAbsDiff = useMemo(
@@ -307,7 +343,7 @@ export default function AnalyticsPage() {
       </div>
       </div>
 
-      {/* 双筛选：分类 + 账户，趋势图与构成图共同跟随（与账户页一致的两个独立下拉） */}
+      {/* 三筛选：分类 / 账户 / 币种。四个图共同跟随，避免「这个筛了那个没筛」 */}
       <div className="flex gap-2 mb-4">
         {/* 始终保留筛选器位置：当前类型（如负债）暂无账户/数据时置灰，避免布局跳动 */}
         <FilterDropdown
@@ -332,28 +368,82 @@ export default function AnalyticsPage() {
             ...focusAccountOptions.map((a) => ({ value: a.id, label: a.name })),
           ]}
         />
+        <FilterDropdown
+          value={filterCurrency || '__all__'}
+          onChange={(v) => {
+            setFilterCurrency(v === '__all__' ? '' : v)
+            // 选定单一币种后「按币种分组」只剩一块，自动退回按分类
+            if (v !== '__all__') setGroupBy('category')
+          }}
+          placeholder={t('currency.all')}
+          className="flex-1 min-w-0"
+          disabled={currencyOptions.length <= 1}
+          options={[
+            { value: '__all__' as string, label: t('currency.all') },
+            ...currencyOptions.map((c) => ({ value: c, label: `${c} · ${currencyName(currencyDef(c))}` })),
+          ]}
+        />
       </div>
 
       <div className="card p-4 mb-4">
-        <div className="flex gap-2 mb-3">
-          <button
-            onClick={() => switchTab('asset')}
-            className={`flex-1 py-2 rounded-xl text-sm font-medium ${tab === 'asset' ? 'bg-brand-600 text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-500'}`}
-          >{t('dashboard.assets_total')}</button>
-          <button
-            onClick={() => switchTab('liability')}
-            className={`flex-1 py-2 rounded-xl text-sm font-medium ${tab === 'liability' ? 'bg-brand-600 text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-500'}`}
-          >{t('dashboard.liabilities_total')}</button>
+        <div className="flex items-center gap-2 mb-3">
+          <div className="flex gap-2 flex-1">
+            <button
+              onClick={() => switchTab('asset')}
+              className={`flex-1 py-2 rounded-xl text-sm font-medium ${tab === 'asset' ? 'bg-brand-600 text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-500'}`}
+            >{t('dashboard.assets_total')}</button>
+            <button
+              onClick={() => switchTab('liability')}
+              className={`flex-1 py-2 rounded-xl text-sm font-medium ${tab === 'liability' ? 'bg-brand-600 text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-500'}`}
+            >{t('dashboard.liabilities_total')}</button>
+          </div>
+          {/* 分组维度：按分类（默认）或按币种 */}
+          <div className="flex items-center rounded-lg bg-slate-100 dark:bg-slate-800 p-0.5 shrink-0">
+            <button
+              onClick={() => setGroupBy('category')}
+              className={`px-2.5 py-1.5 text-xs rounded-md transition-colors ${groupBy === 'category' ? 'bg-white dark:bg-slate-700 shadow-sm font-medium' : 'text-slate-500'}`}
+            >{t('currency.group_category')}</button>
+            <button
+              onClick={() => setGroupBy('currency')}
+              disabled={!!filterCurrency}
+              title={filterCurrency ? t('currency.group_hint') : undefined}
+              className={`px-2.5 py-1.5 text-xs rounded-md transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${groupBy === 'currency' ? 'bg-white dark:bg-slate-700 shadow-sm font-medium' : 'text-slate-500'}`}
+            >{t('currency.group_currency')}</button>
+          </div>
         </div>
-        <CompositionChart accounts={accounts} subAccounts={subAccounts} snapshots={snapshots} rates={rates} month={selectedMonth} base={base} hide={hide} type={tab} focusCat={filterCat} focusAccount={filterAccount} onClearFocus={() => { setFilterCat(''); setFilterAccount('') }} />
+        {groupBy === 'currency' ? (
+          <CurrencyComposition
+            accounts={accounts}
+            subAccounts={subAccounts}
+            snapshots={filteredSnapshots}
+            rates={rates}
+            month={selectedMonth}
+            base={base}
+            hide={hide}
+            type={tab}
+          />
+        ) : (
+          <>
+            {filterCurrencyLacksRate && (
+              <div className="mb-3 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200/60 dark:border-amber-900/40 px-3 py-2 text-[11px] text-amber-700 dark:text-amber-300 flex items-baseline gap-2">
+                <span className="flex-1">{t('currency.filter_missing_rate', { currency: filterCurrency })}</span>
+                <Link to="/settings/rates" className="underline underline-offset-2 shrink-0">
+                  {t('currency.missing_action')}
+                </Link>
+              </div>
+            )}
+            <CompositionChart accounts={accounts} subAccounts={subAccounts} snapshots={filteredSnapshots} rates={rates} month={selectedMonth} base={base} hide={hide} type={tab} focusCat={filterCat} focusAccount={filterAccount} onClearFocus={() => { setFilterCat(''); setFilterAccount('') }} />
+          </>
+        )}
       </div>
 
+      {/* 以下三张图都建立在分类口径上，币种筛选只缩小取值范围 */}
       <div className="card p-4 mb-4">
         <h2 className="font-semibold text-sm mb-2">{t('analytics.category_trend')}</h2>
         <CategoryTrendChart
           accounts={accounts}
           subAccounts={subAccounts}
-          snapshots={snapshots}
+          snapshots={filteredSnapshots}
           rates={rates}
           base={base}
           hide={hide}
@@ -364,11 +454,11 @@ export default function AnalyticsPage() {
       </div>
 
       <div className="card p-4 mb-4">
-        <h2 className="font-semibold text-sm mb-2">{t('analytics.balance_flow')}</h2>
-        <BalanceSankeyChart
+        <h2 className="font-semibold text-sm mb-2">{t('analytics.composition_detail')}</h2>
+        <BalanceFlowChart
           accounts={accounts}
           subAccounts={subAccounts}
-          snapshots={snapshots}
+          snapshots={filteredSnapshots}
           rates={rates}
           month={selectedMonth}
           base={base}

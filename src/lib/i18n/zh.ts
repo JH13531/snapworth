@@ -65,6 +65,9 @@ const zh = {
   'dashboard.go_record': '去记录本月余额 →',
 
   'dashboard.net_worth_trend': '净资产趋势',
+  'dashboard.monthly_avg': '月均',
+  'dashboard.annualized': '年增',
+  'dashboard.growth_hint': '按最近 {points} 个记录月计算，跨 {months} 个自然月；年增 = 月均 × 12',
 
   'dashboard.asset_composition': '资产构成',
   'dashboard.liability_composition': '负债构成',
@@ -234,7 +237,7 @@ const zh = {
 
   'settings.invert_color': '涨跌配色',
 
-  'settings.invert_color_desc': '红涨绿跌（中文习惯），关闭则为绿涨红跌',
+  'settings.invert_color_desc': '红涨绿跌（中文习惯）',
 
   'settings.language': '语言',
 
@@ -311,7 +314,7 @@ const zh = {
 
   'analytics.top_changes': '变动排行',
 
-  'analytics.balance_flow': '资金流向',
+  'analytics.composition_detail': '构成明细',
 
 
 
@@ -550,6 +553,7 @@ const zh = {
   'account_edit.suffix_credit_card': '信用卡',
   'account_edit.suffix_debit_card': '储蓄卡',
   'account_edit.need_one_subaccount': '至少需要一个子账户',
+  'account_edit.duplicate_name': '已有同名账户「{name}」，请换个名字',
   'account_edit.account_deleted': '账户已删除',
   'accounts.not_included': '不计入净资产',
   'common.saved': '已保存',
@@ -673,6 +677,7 @@ const zh = {
   'chart.liability': '负债',
   'chart.not_recorded': '未记录',
   'chart.fill': '点击补录',
+  'chart.vs_prev': '较上次',
 
   // 账户详情
   'account_detail.liability_suffix': ' · 负债',
@@ -680,6 +685,7 @@ const zh = {
   // 构成图
   'composition.no_data_type': '暂无{type}数据',
   'composition.total': '合计',
+  'composition.zero_omitted': '另有 {count} 个账户余额为 0，未列出',
 
   // 通用
   'common.no_data': '暂无数据',
@@ -712,6 +718,23 @@ const zh = {
   'composition_shift.collapse': '收起',
   'composition_shift.no_data': '两个月都没有资产数据',
 
+  // 币种构成（分析页「币种」页签）
+  'currency.title': '跨币种占比',
+  'currency.all': '全部币种',
+  'currency.group_category': '按分类',
+  'currency.group_currency': '按币种',
+  'currency.group_hint': '已选定单一币种，只能按分类看',
+  'currency.subtitle': '折算为基准币种后的占比；悬停看原币与汇率，点扇区看内部构成',
+  'currency.original': '原币',
+  'currency.rate': '汇率',
+  'currency.base_rate': '基准币种',
+  'currency.total': '合计',
+  'currency.original_total': '该币种合计',
+  'currency.inside_subtitle': '按分类看该币种内部占比（原币计算，不经过汇率）',
+  'currency.missing_title': '{count} 个账户缺汇率，未计入上面的占比',
+  'currency.missing_action': '去补汇率',
+  'currency.filter_missing_rate': '所选币种 {currency} 本月没有汇率，金额无法折算，图表会显示为空',
+
   // 通用
   'common.all': '全部',
   'common.drag_reorder': '拖拽排序',
@@ -742,9 +765,7 @@ const zh = {
   'accounts.not_counted': ' · 不计入',
 
   // 桑基图
-  'sankey.total_assets': '总资产',
-  'sankey.total_liabilities': '总负债',
-  'sankey.amount': '金额',
+  'flow.total': '合计',
 
   // 分类趋势图
   'category_trend.empty': '暂无分类趋势数据',
@@ -965,7 +986,10 @@ const zh = {
   'compare.change': '变化',
   'compare.change_pct': '变化%',
   'compare.cagr': '年化增速 (CAGR)',
-  'compare.cagr_between': 'CAGR {from} → {to}',
+  'compare.monthly': '月均增速',
+  'compare.cagr_sub': '年化 {rate}（按 {months} 个月外推）',
+  'compare.monthly_formula': '月均 = (期末净资产 ÷ 期初净资产)^(1 ÷ 月数) − 1',
+  'compare.between': '{from} → {to}',
   'compare.cagr_formula_title': '计算公式',
   'compare.cagr_formula': 'CAGR = (期末净资产 ÷ 期初净资产)^(12 ÷ 月数) − 1',
   'compare.cagr_formula_hint': '假设该月增速按复利持续一整年；跨度不足一年时年化数字会被放大，仅供参考。',

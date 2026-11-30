@@ -103,7 +103,15 @@ export default function EntryPage() {
         }
       }
     } catch { /* ignore */ }
-    setBalances(map)
+    // 合并而不是覆盖：快照首次返回前用户可能已经开始输入（或点了「同上」），
+    // 直接 setBalances(map) 会把这几百毫秒内的输入清空。
+    setBalances((cur) => {
+      const next: Record<string, string> = { ...map }
+      for (const [id, val] of Object.entries(cur)) {
+        if (val !== '' && val !== undefined && val !== null) next[id] = val
+      }
+      return next
+    })
   }, [month, snapshots, snapshotsReady])
 
   // 草稿自动保存到 localStorage
@@ -654,10 +662,10 @@ export default function EntryPage() {
                           </div>
                           {baselineSnap && (
                             <div className="text-xs text-slate-400 tabular-nums">
-                              {baselineLabel} {formatMoney(baselineSnap.balance, baselineSnap.currency ?? sub.currency)}
+                              {baselineLabel} {formatMoney(baselineSnap.balance, baselineSnap.currency ?? sub.currency, hide)}
                               {diff && !diff.isZero() && (
                                 <span className={diffColor}>
-                                  {' '}({diff.gte(0) ? '+' : ''}{diff.toFixed(2)})
+                                  {' '}({hide ? '****' : `${diff.gte(0) ? '+' : ''}${diff.toFixed(2)}`})
                                 </span>
                               )}
                             </div>
@@ -701,7 +709,7 @@ export default function EntryPage() {
                                 setBalances((p) => ({ ...p, [sub.id]: cleaned }))
                               }}
                               placeholder="0.00"
-                              className={`w-28 text-right rounded-lg border pl-2.5 pr-7 py-1.5 text-base tabular-nums focus:outline-none focus:ring-2 focus:ring-brand-500 bg-transparent transition-colors ${filled ? 'border-brand-200 dark:border-brand-800 font-medium text-slate-800 dark:text-slate-200' : 'border-dashed border-slate-300 dark:border-slate-600 text-slate-400'}`}
+                              className={`w-36 text-right rounded-lg border pl-2.5 pr-7 py-1.5 text-[15px] tabular-nums focus:outline-none focus:ring-2 focus:ring-brand-500 bg-transparent transition-colors ${filled ? 'border-brand-200 dark:border-brand-800 font-medium text-slate-800 dark:text-slate-200' : 'border-dashed border-slate-300 dark:border-slate-600 text-slate-400'}`}
                             />
                             {filled
                               ? <span className="absolute right-2 top-1/2 -translate-y-1/2 text-brand-500"><Check size={14} /></span>

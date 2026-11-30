@@ -6,7 +6,7 @@ import { I18nProvider } from '@/lib/i18n'
 import { db } from '@/db'
 import DashboardPage from '@/pages/DashboardPage'
 import { useSettingsStore } from '@/store/settings'
-import { currentMonth } from '@/lib/date'
+import { currentMonth, prevMonth } from '@/lib/date'
 
 // 捕获 EChart 收到的 option，验证图表数据
 const { captured } = vi.hoisted(() => {
@@ -87,5 +87,69 @@ describe('DashboardPage 净资产趋势图', () => {
       const monthIdx = (option.xAxis.data as string[]).length - 1
       expect(netSeries.data[monthIdx]).toBe(300)
     })
+  })
+
+  it('资产与负债默认收起，只画净值 —— 否则三条线同轴会把净值压成一条平线', async () => {
+    render(
+      <I18nProvider>
+        <MemoryRouter>
+          <DashboardPage />
+        </MemoryRouter>
+      </I18nProvider>,
+    )
+    await waitFor(() => expect(captured.length).toBeGreaterThan(0))
+    const option = captured[captured.length - 1]
+    const [netName, assetName, liabName] = option.legend.data as string[]
+    expect(option.legend.selected[assetName]).toBe(false)
+    expect(option.legend.selected[liabName]).toBe(false)
+    // 净值没有写进 selected，默认可见
+    expect(option.legend.selected[netName]).toBeUndefined()
+  })
+
+  it('y 轴自适应量程，且折线不填充面积', async () => {
+    render(
+      <I18nProvider>
+        <MemoryRouter>
+          <DashboardPage />
+        </MemoryRouter>
+      </I18nProvider>,
+    )
+    await waitFor(() => expect(captured.length).toBeGreaterThan(0))
+    const option = captured[captured.length - 1]
+    // 净资产是存量指标，从 0 起会把百万级的月变化压成平线
+    expect(option.yAxis.scale).toBe(true)
+    // 量程不从 0 时，面积大小不再等于金额，所以三条线都不该有 areaStyle
+    expect(option.series.every((s: { areaStyle?: unknown }) => s.areaStyle === undefined)).toBe(true)
+  })
+
+  it('tooltip 给出与上一个有数据月份的环比金额与百分比', async () => {
+    const prev = prevMonth(month)
+    await db.snapshots.add({
+      id: 'n0', account_id: 'a1', sub_account_id: 's1', month: prev,
+      balance: '150', currency: 'CNY', created_at: '', updated_at: '',
+    })
+    render(
+      <I18nProvider>
+        <MemoryRouter>
+          <DashboardPage />
+        </MemoryRouter>
+      </I18nProvider>,
+    )
+    await waitFor(() => {
+      expect(captured.length).toBeGreaterThan(0)
+      const o = captured[captured.length - 1]
+      expect((o.xAxis.data as string[]).length).toBeGreaterThan(1)
+    })
+    const option = captured[captured.length - 1]
+    const netSeries = option.series[2]
+    const netData = netSeries.data as (number | null)[]
+    const lastIdx = netData.length - 1
+    // 上月净值 150（理财上月无记录），本月 300 → +150（+100%）
+    expect(netData[lastIdx]).toBe(300)
+    const html = option.tooltip.formatter([
+      { dataIndex: lastIdx, seriesName: netSeries.name, value: netData[lastIdx] },
+    ])
+    expect(html).toContain('较上次')
+    expect(html).toContain('+100.0%')
   })
 })

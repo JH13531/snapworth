@@ -51,6 +51,9 @@ export default function ComparePage() {
   const cagr = fromSum && toSum && span > 0
     ? calcCAGR(fromSum.networth, toSum.networth, span)
     : { rate: null, reason: 'zero_span' as const, years: 0 }
+  // 几何月均 = (1 + CAGR)^(1/12) − 1；任意跨度（哪怕只有 1 个月）都成立，
+  // 不像 CAGR 那样把一个月的变化放大成一年。
+  const monthlyRate = cagr.rate !== null ? Math.pow(1 + cagr.rate, 1 / 12) - 1 : null
 
   const changeColor = (v: Decimal) => {
     if (v.isZero()) return 'text-slate-400'
@@ -135,22 +138,28 @@ export default function ComparePage() {
             </div>
             <div className="card p-4 group relative">
               <div className="flex items-center gap-1 text-xs text-slate-500">
-                {t('compare.cagr')}
+                {t('compare.monthly')}
                 <Info size={12} className="text-slate-300 dark:text-slate-600" />
               </div>
-              {cagr.rate !== null ? (
-                <div className={`text-lg font-semibold tabular-nums mt-1 ${changeColor(new Decimal(cagr.rate))}`}>
-                  {formatRate(cagr.rate)}
+              {monthlyRate !== null ? (
+                <div className={`text-lg font-semibold tabular-nums mt-1 ${changeColor(new Decimal(monthlyRate))}`}>
+                  {formatRate(monthlyRate)}
                 </div>
               ) : (
                 <div className="text-sm text-slate-400 mt-1.5">
                   {cagr.reason === 'invalid_base' ? t('compare.invalid_base') : cagr.reason === 'sign_flip' ? t('compare.sign_flip') : '—'}
                 </div>
               )}
-              <div className="text-[11px] text-slate-400 mt-0.5">{t('compare.cagr_between', { from: formatMonth(from), to: formatMonth(to) })}</div>
+              {/* 年化只做副信息：跨度 1～2 个月时它本质上是把月变化放大 12 倍，不能当主数字 */}
+              <div className="text-[11px] text-slate-400 mt-0.5">
+                {cagr.rate !== null
+                  ? t('compare.cagr_sub', { rate: formatRate(cagr.rate), months: span })
+                  : t('compare.between', { from: formatMonth(from), to: formatMonth(to) })}
+              </div>
               <div className="absolute top-full right-0 mt-2 w-64 p-3 rounded-lg bg-slate-800 dark:bg-slate-700 text-white text-xs leading-relaxed opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none z-20 shadow-lg">
                 <div className="font-semibold mb-1.5">{t('compare.cagr_formula_title')}</div>
-                <div className="font-mono text-[11px] break-words">{t('compare.cagr_formula')}</div>
+                <div className="font-mono text-[11px] break-words">{t('compare.monthly_formula')}</div>
+                <div className="font-mono text-[11px] break-words mt-1 text-slate-300">{t('compare.cagr_formula')}</div>
                 {cagr.rate !== null && (
                   <div className="font-mono text-[11px] mt-1.5 text-slate-300 break-words">
                     = ({formatMoney(toSum.networth, base, hide)} ÷ {formatMoney(fromSum.networth, base, hide)})^(12 ÷ {span}) − 1 = {formatRate(cagr.rate)}

@@ -1,11 +1,13 @@
 import { useState, useMemo, useEffect, useRef } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { Plus, Archive, Pencil, GripVertical, Search, X, MoreVertical, ChevronDown } from 'lucide-react'
-import { useAllAccounts, useSubAccountsWithReady } from '@/hooks/useData'
+import { useAllAccounts, useSubAccountsWithReady, useSnapshots, useExchangeRates } from '@/hooks/useData'
+import { useSettingsStore } from '@/store/settings'
 import { Icon } from '@/components/Icon'
 import { FilterDropdown } from '@/components/FilterDropdown'
 import { categoryLabel, type Account, type SubAccount, subAccountName, subAccountIcon, subAccountColor } from '@/types'
-import { currentMonth } from '@/lib/date'
+import { currentMonth, formatMonthShort } from '@/lib/date'
+import { summarizeAccountMonth, formatMoney } from '@/lib/money'
 import { db } from '@/db'
 import {
   DndContext,
@@ -23,7 +25,7 @@ import {
   SortableContext,
   sortableKeyboardCoordinates,
   useSortable,
-  verticalListSortingStrategy,
+  rectSortingStrategy,
 } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import { useToast } from '@/components/Toast'
@@ -36,6 +38,7 @@ function SortableAccountCard({
   onToggleExpand,
   onArchive,
   filterCategory,
+  balance,
 }: {
   account: Account
   subAccounts: SubAccount[]
@@ -43,6 +46,8 @@ function SortableAccountCard({
   onToggleExpand: () => void
   onArchive: (archivedAt?: string) => void
   filterCategory?: string
+  /** 最近一次记录的余额；month 仅在不是全局最新月份时给出，用于提示数据旧到哪个月 */
+  balance?: { text: string; month: string }
 }) {
   const {
     attributes,
@@ -82,8 +87,9 @@ function SortableAccountCard({
     ? activeSubs.filter((s) => s.category === filterCategory)
     : activeSubs
   const showSubs = filterCategory ? displayedSubs : activeSubs
+  // 同一账户下多个子账户常属同一分类，不去重会显示成「现金/活期 · 现金/活期」
   const catSummary = showSubs.length > 0
-    ? showSubs.map((s) => categoryLabel(s.category)).join(' · ')
+    ? [...new Set(showSubs.map((s) => s.category))].map(categoryLabel).join(' · ')
     : ''
 
   return (
@@ -112,7 +118,17 @@ function SortableAccountCard({
             <Icon name={account.icon} size={16} />
           </div>
           <div className="flex-1 min-w-0">
-            <div className="text-sm font-medium truncate">{account.name}</div>
+            <div className="flex items-baseline gap-2">
+              <span className="flex-1 min-w-0 text-sm font-medium truncate">{account.name}</span>
+              {balance && (
+                <span className="shrink-0 text-[13px] font-semibold tabular-nums text-slate-700 dark:text-slate-200">
+                  {balance.text}
+                  {balance.month && (
+                    <span className="ml-0.5 text-[10px] font-normal text-slate-400">{balance.month}</span>
+                  )}
+                </span>
+              )}
+            </div>
             <div className="text-[11px] text-slate-400 truncate">
               {t('accounts.subaccount_count', { count: showSubs.length })}
               {catSummary && ` · ${catSummary}`}
@@ -227,6 +243,11 @@ function SortableAccountCard({
 export default function AccountsPage() {
   const accounts = useAllAccounts()
   const { subAccounts: allSubAccounts } = useSubAccountsWithReady({ includeArchived: true })
+  const snapshots = useSnapshots()
+  const rates = useExchangeRates()
+  const { settings } = useSettingsStore()
+  const base = settings?.base_currency ?? 'CNY'
+  const hide = settings?.privacy_mode ?? false
   const { t } = useTranslation()
   const [searchParams, setSearchParams] = useSearchParams()
   const [filterType, setFilterType] = useState<'all' | 'asset' | 'liability'>('all')
@@ -257,6 +278,35 @@ export default function AccountsPage() {
 
   const activeAccounts = useMemo(() => accounts.filter((a) => !a.archived), [accounts])
   const archivedAccounts = useMemo(() => accounts.filter((a) => a.archived), [accounts])
+
+  /**
+   * 每个账户最近一次记录的余额（折算到基准币种）。
+   *
+   * 用「该账户自己有数据的最近月份」而不是全局当月：月初还没记账时，
+   * 全局当月口径会让整页余额变成「—」，用户看不出任何信息；
+   * 但账户数据若落后于全局最新月份，会附上月份小字，避免被当成当月数字。
+   */
+  const balanceInfo = useMemo(() => {
+    const latestOfAccount = new Map<string, string>()
+    let globalLatest = ''
+    for (const s of snapshots) {
+      const cur = latestOfAccount.get(s.account_id)
+      if (!cur || s.month > cur) latestOfAccount.set(s.account_id, s.month)
+      if (s.month > globalLatest) globalLatest = s.month
+    }
+    const out = new Map<string, { text: string; month: string }>()
+    for (const a of accounts) {
+      const m = latestOfAccount.get(a.id)
+      if (!m) continue
+      const subs = subsByAccount.get(a.id) ?? []
+      const value = summarizeAccountMonth(a, subs, snapshots, rates, m, base)
+      out.set(a.id, {
+        text: formatMoney(value, base, hide),
+        month: m === globalLatest ? '' : formatMonthShort(m),
+      })
+    }
+    return out
+  }, [accounts, snapshots, rates, base, hide, subsByAccount])
 
   const categories = useMemo(() => {
     const set = new Set<string>()
@@ -352,15 +402,6 @@ export default function AccountsPage() {
     Promise.all(updates)
   }
 
-  const leftColumn = useMemo(
-    () => filtered.filter((_, i) => i % 2 === 0),
-    [filtered],
-  )
-  const rightColumn = useMemo(
-    () => filtered.filter((_, i) => i % 2 === 1),
-    [filtered],
-  )
-
   return (
     <div className="px-4 lg:max-w-2xl lg:mx-auto pt-4 pb-8">
       <div className="flex items-center justify-between mb-4">
@@ -439,50 +480,30 @@ export default function AccountsPage() {
       )}
 
       {filtered.length > 0 && (
-        <div className="flex gap-2 mb-6">
-          <DndContext
-            sensors={sensors}
-            collisionDetection={closestCenter}
-            onDragStart={handleDragStart}
-            onDragEnd={handleDragEnd}
-          >
-            <div className="flex-1 flex flex-col gap-2 w-0 min-w-0">
-              <SortableContext
-                items={leftColumn.map((a) => a.id)}
-                strategy={verticalListSortingStrategy}
-              >
-                {leftColumn.map((a) => (
-                  <SortableAccountCard
-                    key={a.id}
-                    account={a}
-                    subAccounts={subsByAccount.get(a.id) ?? []}
-                    expanded={expandedIds.has(a.id)}
-                    onToggleExpand={() => toggleExpand(a.id)}
-                    onArchive={(month) => toggleArchive(a.id, true, month)}
-                    filterCategory={filterCategory}
-                  />
-                ))}
-              </SortableContext>
+        <DndContext
+          sensors={sensors}
+          collisionDetection={closestCenter}
+          onDragStart={handleDragStart}
+          onDragEnd={handleDragEnd}
+        >
+          {/* 单列到 lg：手机上两列只剩 ~150px，金额一栏就要 100px，账户名会被挤没 */}
+          <SortableContext items={filtered.map((a) => a.id)} strategy={rectSortingStrategy}>
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-2 mb-6">
+              {filtered.map((a) => (
+                <SortableAccountCard
+                  key={a.id}
+                  account={a}
+                  subAccounts={subsByAccount.get(a.id) ?? []}
+                  expanded={expandedIds.has(a.id)}
+                  onToggleExpand={() => toggleExpand(a.id)}
+                  onArchive={(month) => toggleArchive(a.id, true, month)}
+                  filterCategory={filterCategory}
+                  balance={balanceInfo.get(a.id)}
+                />
+              ))}
             </div>
-            <div className="flex-1 flex flex-col gap-2 w-0 min-w-0">
-              <SortableContext
-                items={rightColumn.map((a) => a.id)}
-                strategy={verticalListSortingStrategy}
-              >
-                {rightColumn.map((a) => (
-                  <SortableAccountCard
-                    key={a.id}
-                    account={a}
-                    subAccounts={subsByAccount.get(a.id) ?? []}
-                    expanded={expandedIds.has(a.id)}
-                    onToggleExpand={() => toggleExpand(a.id)}
-                    onArchive={(month) => toggleArchive(a.id, true, month)}
-                    filterCategory={filterCategory}
-                  />
-                ))}
-              </SortableContext>
-            </div>
-            <DragOverlay dropAnimation={null}>
+          </SortableContext>
+          <DragOverlay dropAnimation={null}>
               {activeId ? (() => {
                 const acc = filtered.find(a => a.id === activeId)
                 if (!acc) return null
@@ -506,9 +527,8 @@ export default function AccountsPage() {
                   </div>
                 )
               })() : null}
-            </DragOverlay>
-          </DndContext>
-        </div>
+          </DragOverlay>
+        </DndContext>
       )}
 
       {archivedAccounts.length > 0 && (

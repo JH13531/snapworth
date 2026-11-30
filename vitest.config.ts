@@ -16,6 +16,7 @@ export default defineConfig({
   },
   test: {
     environment: 'jsdom',
+    maxWorkers: '50%',
     include: ['src/**/*.{test,spec}.{ts,tsx}'],
   },
 })

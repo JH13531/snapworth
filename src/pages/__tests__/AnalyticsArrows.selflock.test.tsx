@@ -10,7 +10,7 @@ import { useSettingsStore } from '@/store/settings'
 // 重型图表与手势：mock 掉，只验证月份状态链路
 vi.mock('@/components/CompositionChart', () => ({ default: () => null }))
 vi.mock('@/components/CategoryTrendChart', () => ({ default: () => null }))
-vi.mock('@/components/BalanceSankeyChart', () => ({ default: () => null }))
+vi.mock('@/components/BalanceFlowChart', () => ({ default: () => null }))
 vi.mock('@/hooks/useSwipeGesture', () => ({ useSwipeGesture: () => {} }))
 
 // 这些用例的数据固定在 2026-08/09，把「当前月」一并钉死。

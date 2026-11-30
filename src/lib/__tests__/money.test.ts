@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { summarizeMonth, rateFor, pctChange, formatMoney, snapCurrency, nearestPriorMonth, latestSnapshotByAccount, summarizeAccountMonth, buildSnapshotMap, summarizeMonthByCategory, summarizeMonthByCategoryAndAccount, accountNetChanges } from '../money'
+import { summarizeMonth, rateFor, pctChange, formatMoney, snapCurrency, nearestPriorMonth, latestSnapshotByAccount, summarizeAccountMonth, buildSnapshotMap, summarizeMonthByCategory, summarizeMonthByCategoryAndAccount, accountNetChanges, summarizeMonthByCurrency } from '../money'
 import type { Account, Snapshot, ExchangeRate, SubAccount } from '@/types'
 import Decimal from 'decimal.js'
 
@@ -344,5 +344,53 @@ describe('accountNetChanges', () => {
     const map = accountNetChanges(accounts2, subs2, breaks, [], '2026-09', '2026-08', 'CNY', 'investment')
     expect([...map.keys()]).toEqual(['a2'])
     expect(map.get('a2')?.toNumber()).toBe(600)
+  })
+})
+
+describe('summarizeMonthByCurrency', () => {
+  const usdRate: ExchangeRate = {
+    month: '2026-08', currency: 'USD', rate_to_base: '7.15',
+    created_at: '2026-08-01T00:00:00Z', updated_at: '2026-08-01T00:00:00Z',
+  }
+  const accounts3 = [
+    makeAccount({ id: 'a1', currency: 'CNY', category: 'cash' }),
+    makeAccount({ id: 'a2', currency: 'USD', category: 'investment' }),
+  ]
+  const snaps3 = [
+    makeSnap({ id: 'c1', account_id: 'a1', month: '2026-08', balance: '10000' }),
+    makeSnap({ id: 'c2', account_id: 'a2', month: '2026-08', balance: '100' }),
+  ]
+
+  it('按币种分组：折算值可加总，原币值原样保留', () => {
+    const r = summarizeMonthByCurrency(accounts3, snaps3, [usdRate], '2026-08', 'CNY', 'asset')
+    expect(r.buckets.map((b) => b.currency)).toEqual(['CNY', 'USD'])
+    expect(r.buckets[0].value.toNumber()).toBe(10000)
+    expect(r.buckets[1].value.toNumber()).toBe(715)
+    expect(r.buckets[1].original.toNumber()).toBe(100)
+    expect(r.total.toNumber()).toBe(10715)
+  })
+
+  it('合计等于 summarizeMonth 的资产合计（可加总核对）', () => {
+    const r = summarizeMonthByCurrency(accounts3, snaps3, [usdRate], '2026-08', 'CNY', 'asset')
+    const assets = summarizeMonth(accounts3, snaps3, [usdRate], '2026-08', 'CNY').assets
+    expect(r.total.toNumber()).toBe(assets.toNumber())
+  })
+
+  it('缺汇率的账户进 missing，不静默丢弃，也不计入合计', () => {
+    const r = summarizeMonthByCurrency(accounts3, snaps3, [], '2026-08', 'CNY', 'asset')
+    expect(r.buckets.map((b) => b.currency)).toEqual(['CNY'])
+    expect(r.total.toNumber()).toBe(10000)
+    expect(r.missing).toHaveLength(1)
+    expect(r.missing[0]).toMatchObject({ account_id: 'a2', currency: 'USD', account_name: 'Test' })
+    expect(r.missing[0].balance.toNumber()).toBe(100)
+  })
+
+  it('持仓保留原币金额，供同币种内部占比使用', () => {
+    const r = summarizeMonthByCurrency(accounts3, snaps3, [usdRate], '2026-08', 'CNY', 'asset')
+    const usd = r.buckets.find((b) => b.currency === 'USD')!
+    expect(usd.holdings).toHaveLength(1)
+    expect(usd.holdings[0].balance.toNumber()).toBe(100)
+    expect(usd.holdings[0].value.toNumber()).toBe(715)
+    expect(usd.holdings[0].category).toBe('investment')
   })
 })

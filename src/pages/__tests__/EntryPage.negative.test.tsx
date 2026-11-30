@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, cleanup, act } from '@testing-library/react'
 import { MemoryRouter, Routes, Route } from 'react-router-dom'
 import { I18nProvider } from '@/lib/i18n'
 import { db } from '@/db'
@@ -65,25 +65,35 @@ function renderEntry(month = '2026-09') {
   )
 }
 
+/**
+ * 等初始化 effect 跑完再操作输入框。
+ *
+ * 不能用 getByText(/上月/) 当信号 —— 「复制上月到本月」按钮常驻，匹配到它等于没等。
+ * EntryPage 的 balances 回填依赖 liveQuery 的 snapshotsReady，会在首帧渲染之后才 setBalances，
+ * 若此时已经输入，刚敲的内容会被覆盖。
+ */
+async function waitForBalancesInit() {
+  await act(async () => { await new Promise((r) => setTimeout(r, 80)) })
+}
+
 describe('EntryPage 负数输入', () => {
   it('输入负号（不完整数字）不应白屏崩溃', async () => {
     renderEntry()
-    // 先等快照回填完成（基线出现），否则初始化 effect 会在输入后把 balances 覆盖掉
-    await waitFor(() => expect(screen.getAllByText(/上月/).length).toBeGreaterThan(0))
+    await waitForBalancesInit()
     const input = screen.getByPlaceholderText('0.00') as HTMLInputElement
     // 输入负数时的第一个按键是 "-"
     fireEvent.change(input, { target: { value: '-' } })
     // 页面仍存活：输入框还在，值是 "-"
     expect(screen.getByPlaceholderText('0.00')).toBeTruthy()
     expect((screen.getByPlaceholderText('0.00') as HTMLInputElement).value).toBe('-')
-  })
+  }, 20000)
 
   it('完整负数能正常显示并参与 diff 计算', async () => {
     renderEntry()
-    await waitFor(() => expect(screen.getAllByText(/上月/).length).toBeGreaterThan(0))
+    await waitForBalancesInit()
     const input = screen.getByPlaceholderText('0.00')
     fireEvent.change(input, { target: { value: '-' } })
     fireEvent.change(input, { target: { value: '-500' } })
-    await waitFor(() => expect(screen.getByText(/-1500\.00/)).toBeTruthy())
-  })
+    await waitFor(() => expect(screen.getByText(/-1500\.00/)).toBeTruthy(), { timeout: 15000 })
+  }, 20000)
 })
