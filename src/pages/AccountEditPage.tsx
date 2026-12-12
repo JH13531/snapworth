@@ -1,13 +1,15 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { useNavigate, useParams, useLocation } from 'react-router-dom'
-import { ArrowLeft, Trash2, AlertTriangle, X, Plus, ChevronDown, GripVertical } from 'lucide-react'
+import { ArrowLeft, Trash2, AlertTriangle, X, Plus, ChevronDown, GripVertical, Upload, Ban } from 'lucide-react'
 import { db, uuid } from '@/db'
 import { useAccount, useSubAccounts, useAccountSnapshots } from '@/hooks/useData'
 import { useGoBack } from '@/hooks/useGoBack'
-import { CATEGORIES, type AccountType, categoryLabel, subAccountIcon, subAccountColor } from '@/types'
+import { CATEGORIES, type AccountType, categoryLabel, subAccountIcon, subAccountColor, NO_COLOR, isNoColor } from '@/types'
 import { CURRENCIES, currencyName } from '@/lib/currency'
 import { ACCOUNT_PRESETS, commonBanks, presetName } from '@/lib/presets'
 import { Icon } from '@/components/Icon'
+import IconCropModal from '@/components/IconCropModal'
+import { validateIconImageFile, isImageIcon } from '@/lib/icon-image'
 import { useToast } from '@/components/Toast'
 import { useTranslation } from '@/lib/i18n'
 import {
@@ -60,21 +62,27 @@ function subAccountDisplay(sa: SubAccountForm): string {
 function SortableSubAccountCard({
   sa,
   color,
+  accountIcon,
   expanded,
   sortable,
   onToggle,
   onRemove,
   onUpdate,
+  onPickImage,
 }: {
   sa: SubAccountForm
   color: string
+  /** 主账户图标：子账户没单独设置时跟随它（与颜色的继承规则一致） */
+  accountIcon: string
   expanded: boolean
   sortable: boolean
   onToggle: () => void
   onRemove: () => void
   onUpdate: (patch: Partial<SubAccountForm>) => void
+  onPickImage: (file: File) => void
 }) {
   const { t } = useTranslation()
+  const subFileRef = useRef<HTMLInputElement>(null)
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: sa.id })
 
   return (
@@ -105,10 +113,10 @@ function SortableSubAccountCard({
         )}
         <button onClick={onToggle} type="button" className="flex-1 flex items-center gap-2.5 min-w-0 text-left">
           <div
-            className="w-8 h-8 rounded-lg flex items-center justify-center text-white shrink-0"
+            className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${isNoColor(subAccountColor(sa, color)) ? 'text-slate-700 dark:text-slate-200' : 'text-white'}`}
             style={{ backgroundColor: subAccountColor(sa, color) }}
           >
-            <Icon name={subAccountIcon(sa)} size={16} />
+            <Icon name={subAccountIcon(sa, accountIcon)} size={16} />
           </div>
           <div className="flex-1 min-w-0">
             <div className="text-sm font-medium truncate">{subAccountDisplay(sa)}</div>
@@ -227,18 +235,61 @@ function SortableSubAccountCard({
                 </button>
               ))}
             </div>
-            <input
-              className="input mt-2"
-              placeholder={t("account_edit.sub_icon_custom")}
-              value={sa.icon && (ICONS.includes(sa.icon) || EMOJIS.includes(sa.icon)) ? '' : (sa.icon ?? '')}
-              onChange={(e) => { const v = e.target.value.trim(); if (v) onUpdate({ icon: v }) }}
-              maxLength={4}
-            />
+            <p className="text-xs text-slate-400 mt-1.5">{t('account_edit.sub_icon_inherit_hint')}</p>
+            <div className="flex items-center gap-2 mt-2">
+              <input
+                className="input flex-1"
+                placeholder={t('account_edit.custom_icon_placeholder')}
+                value={sa.icon && !ICONS.includes(sa.icon) && !EMOJIS.includes(sa.icon) && !isImageIcon(sa.icon) ? sa.icon : ''}
+                onChange={(e) => {
+                  const v = e.target.value.trim()
+                  onUpdate({ icon: v || undefined })
+                }}
+                maxLength={4}
+              />
+              <input
+                ref={subFileRef}
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0]
+                  e.target.value = ''
+                  if (file) onPickImage(file)
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => subFileRef.current?.click()}
+                className="btn-secondary text-xs px-2.5 py-2 shrink-0"
+              >
+                <Upload size={14} /> {t('account_edit.upload_image')}
+              </button>
+              {isImageIcon(sa.icon) && (
+                <button
+                  type="button"
+                  onClick={() => onUpdate({ icon: undefined })}
+                  className="btn-ghost text-xs px-2 py-2 text-slate-400 hover:text-red-500 shrink-0"
+                  title={t('account_edit.remove_image')}
+                >
+                  <X size={14} />
+                </button>
+              )}
+            </div>
           </div>
 
           <div>
             <label className="label">{t('account_edit.sub_color')}</label>
             <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={() => onUpdate({ color: NO_COLOR })}
+                title={t('account_edit.no_color')}
+                aria-label={t('account_edit.no_color')}
+                className={`w-8 h-8 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 flex items-center justify-center text-slate-400 ${sa.color === NO_COLOR ? 'ring-2 ring-offset-2 ring-brand-500 dark:ring-offset-slate-900' : ''}`}
+              >
+                <Ban size={14} />
+              </button>
               {COLORS.map((c) => (
                 <button
                   key={c}
@@ -311,6 +362,17 @@ export default function AccountEditPage() {
   const [note, setNote] = useState('')
   const [subAccounts, setSubAccounts] = useState<SubAccountForm[]>([])
   const [expandedSubId, setExpandedSubId] = useState<string | null>(null)
+  const [cropTarget, setCropTarget] = useState<{ file: File; onApply: (dataUrl: string) => void } | null>(null)
+  const iconFileRef = useRef<HTMLInputElement>(null)
+
+  function openIconCrop(file: File, onApply: (dataUrl: string) => void) {
+    try {
+      validateIconImageFile(file)
+      setCropTarget({ file, onApply })
+    } catch {
+      toast(t('account_edit.image_invalid'), 'error')
+    }
+  }
   const [showDeleteModal, setShowDeleteModal] = useState(false)
   const { t } = useTranslation()
   const [deleteConfirmName, setDeleteConfirmName] = useState('')
@@ -602,7 +664,10 @@ export default function AccountEditPage() {
         )}
 
         <div className="card p-4 flex items-center gap-3">
-          <div className="w-12 h-12 rounded-2xl flex items-center justify-center text-white shrink-0" style={{ backgroundColor: color }}>
+          <div
+            className={`w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 ${isNoColor(color) ? 'text-slate-700 dark:text-slate-200' : 'text-white'}`}
+            style={{ backgroundColor: color }}
+          >
             <Icon name={icon} size={24} />
           </div>
           <input
@@ -657,11 +722,13 @@ export default function AccountEditPage() {
                     key={sa.id}
                     sa={sa}
                     color={color}
+                    accountIcon={icon}
                     expanded={expandedSubId === sa.id}
                     sortable={visibleSubs.length > 1}
                     onToggle={() => setExpandedSubId(expandedSubId === sa.id ? null : sa.id)}
                     onRemove={() => removeSubAccount(sa.id)}
                     onUpdate={(patch) => updateSubAccount(sa.id, patch)}
+                    onPickImage={(file) => openIconCrop(file, (dataUrl) => updateSubAccount(sa.id, { icon: dataUrl }))}
                   />
                 ))}
               </div>
@@ -699,22 +766,61 @@ export default function AccountEditPage() {
                 </button>
               ))}
             </div>
-            <input
-              className="input"
-              placeholder={t("account_edit.custom_emoji")}
-              value={icon && ICONS.includes(icon) ? '' : icon}
-              onChange={(e) => {
-                const v = e.target.value.trim()
-                if (v) setIcon(v)
-              }}
-              maxLength={4}
-            />
+            <div className="flex items-center gap-2">
+              <input
+                className="input flex-1"
+                placeholder={t('account_edit.custom_icon_placeholder')}
+                value={icon && !ICONS.includes(icon) && !isImageIcon(icon) ? icon : ''}
+                onChange={(e) => {
+                  const v = e.target.value.trim()
+                  setIcon(v || 'wallet')
+                }}
+                maxLength={4}
+              />
+              <input
+                ref={iconFileRef}
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0]
+                  e.target.value = ''
+                  if (file) openIconCrop(file, setIcon)
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => iconFileRef.current?.click()}
+                className="btn-secondary text-sm px-3 py-2 shrink-0"
+              >
+                <Upload size={15} /> {t('account_edit.upload_image')}
+              </button>
+              {isImageIcon(icon) && (
+                <button
+                  type="button"
+                  onClick={() => setIcon('wallet')}
+                  className="btn-ghost text-xs px-2.5 py-2 text-slate-400 hover:text-red-500 shrink-0"
+                  title={t('account_edit.remove_image')}
+                >
+                  <X size={15} />
+                </button>
+              )}
+            </div>
           </div>
         </div>
 
         <div className="card p-4">
           <label className="label">{t('account_edit.color')}</label>
           <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => setColor(NO_COLOR)}
+              title={t('account_edit.no_color')}
+              aria-label={t('account_edit.no_color')}
+              className={`w-10 h-10 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 flex items-center justify-center text-slate-400 ${color === NO_COLOR ? 'ring-2 ring-offset-2 ring-brand-500 dark:ring-offset-slate-900' : ''}`}
+            >
+              <Ban size={18} />
+            </button>
             {COLORS.map((c) => (
               <button
                 key={c}
@@ -779,6 +885,20 @@ export default function AccountEditPage() {
             </div>
           </div>
         </div>
+      )}
+      {cropTarget && (
+        <IconCropModal
+          file={cropTarget.file}
+          onConfirm={(dataUrl) => {
+            cropTarget.onApply(dataUrl)
+            setCropTarget(null)
+          }}
+          onCancel={() => setCropTarget(null)}
+          onError={() => {
+            setCropTarget(null)
+            toast(t('account_edit.image_invalid'), 'error')
+          }}
+        />
       )}
     </div>
   )

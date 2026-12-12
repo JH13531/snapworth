@@ -4,7 +4,7 @@ import type { Account, SubAccount, Snapshot, ExchangeRate } from '@/types'
 import { rateFor, buildSnapshotMap, formatMoney } from '@/lib/money'
 import { chartColorAt } from '@/lib/palette'
 import { currencyDef, currencyName } from '@/lib/currency'
-import { categoryLabel, subAccountIcon, subAccountColor } from '@/types'
+import { categoryLabel, subAccountIcon, subAccountColor, isNoColor } from '@/types'
 import { Icon } from '@/components/Icon'
 import { Link } from 'react-router-dom'
 import { ChevronLeft } from 'lucide-react'
@@ -123,7 +123,9 @@ export default function CompositionChart({ accounts, subAccounts = [], snapshots
       const name = hasSubs && account?.name && account.name !== ownName
         ? `${account.name} · ${ownName}`
         : ownName
-      const icon = hasSubs ? subAccountIcon(unit as SubAccount) : (unit as Account).icon
+      const icon = hasSubs ? subAccountIcon(unit as SubAccount, account?.icon) : (unit as Account).icon
+      // 明细是列表徽标，不是图表扇区：这里保留「无色」原值，交给渲染层用中性底色，
+      // 不能走 resolveChartColor（它会把 transparent 兜底成蓝色，让无色账户全变蓝）
       const color = hasSubs ? subAccountColor(unit as SubAccount, account?.color) : (unit as Account).color
       // 币种模式下各笔已是同一币种，直接用原币金额（不经汇率），避免汇率误差叠加
       const value = isCurrency ? new Decimal(snap.balance) : new Decimal(snap.balance).mul(rate)
@@ -217,6 +219,7 @@ export default function CompositionChart({ accounts, subAccounts = [], snapshots
         <div className="max-h-60 overflow-y-auto">
           {itemList.map((item) => {
             const isFocus = item.accountId === focusAccountId
+            const noColor = isNoColor(item.color)
             return (
             <Link
               key={item.id}
@@ -224,8 +227,8 @@ export default function CompositionChart({ accounts, subAccounts = [], snapshots
               className={`flex items-center gap-2.5 py-2 border-b border-slate-50 dark:border-slate-800/50 last:border-b-0 hover:bg-slate-50 dark:hover:bg-slate-800/30 transition-colors ${isFocus ? 'bg-brand-50 dark:bg-brand-950/60' : ''}`}
             >
               <div
-                className="w-8 h-8 rounded-lg flex items-center justify-center text-white shrink-0"
-                style={{ backgroundColor: item.color }}
+                className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${noColor ? 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300' : 'text-white'}`}
+                style={noColor ? undefined : { backgroundColor: item.color }}
               >
                 <Icon name={item.icon} size={16} />
               </div>

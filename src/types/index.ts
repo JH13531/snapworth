@@ -158,12 +158,30 @@ export function subAccountName(sub: { name: string; category: string }, accountN
 export type SubStyleSource = { icon?: string; color?: string; category: string }
 
 /**
- * 子账户展示图标：优先用自身 icon，否则回退到分类图标。
+ * 子账户展示图标：优先用自身 icon；没单独设置过就跟随主账户图标（与颜色同一套规则），
+ * 主账户也没有图标时才回退到分类图标。
+ *
+ * 传 accountIcon 即可获得「默认继承主账户」的效果；不传则保持旧的分类回退行为。
+ * 采用渲染层继承而不是创建子账户时复制一份，是为了避免图片图标（data URL）
+ * 在每个子账户里各存一份。
  */
-export function subAccountIcon(sa: SubStyleSource): string {
+export function subAccountIcon(sa: SubStyleSource, accountIcon?: string): string {
   if (sa.icon) return sa.icon
+  if (accountIcon) return accountIcon
   const catDef = CATEGORIES.find((c) => c.key === sa.category)
   return catDef?.icon ?? 'circle-dot'
+}
+
+export const NO_COLOR = 'transparent'
+
+export function isNoColor(color?: string): boolean {
+  return color === NO_COLOR
+}
+
+/** 图表线条/扇区等需要实体色时，把「无颜色」回退为可见色 */
+export function resolveChartColor(color?: string, fallback = '#3b82f6'): string {
+  if (!color || color === NO_COLOR) return fallback
+  return color
 }
 
 /**

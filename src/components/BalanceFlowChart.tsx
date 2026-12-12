@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import Decimal from 'decimal.js'
 import { ChevronDown } from 'lucide-react'
 import type { Account, SubAccount, Snapshot, ExchangeRate } from '@/types'
-import { categoryLabel, subAccountIcon, subAccountColor } from '@/types'
+import { categoryLabel, subAccountIcon, subAccountColor, isNoColor } from '@/types'
 import { buildSnapshotMap, rateFor, formatMoney } from '@/lib/money'
 import { chartColorAt } from '@/lib/palette'
 import { Icon } from '@/components/Icon'
@@ -74,7 +74,8 @@ export default function BalanceFlowChart({
       focusCat || (focusAccount ? accountMap.get(focusAccount)?.category ?? null : null)
 
     const byCat = new Map<string, Leaf[]>()
-    const usedNames = new Set<string>()
+    /** 先收集、后命名：是否需要补后缀要看「全局是否重名」，见下方第二遍 */
+    const items: { u: Account | SubAccount; acc: Account; own: string; rawName: string; value: Decimal }[] = []
     let sum = new Decimal(0)
     // 余额恰好为 0 的账户不占一行（对「构成」没有贡献），但会在底部说明省略了几个，
     // 否则用户会以为账户丢了。注意「本月没记账」在上一段就已经 continue 掉了，不会被算进这里。
@@ -101,28 +102,35 @@ export default function BalanceFlowChart({
       const value = new Decimal(snap.balance).mul(rate).abs()
       if (value.isZero()) { zeroAccounts.add(accId); continue }
 
-      // 子账户没起名时用主账户名（分类名已在上面的分类行里，不必重复拼一遍）。
-      // 与分类名或已有叶子重名时再补前缀区分。
-      const own = hasSubs ? (u as SubAccount).name : ''
-      let name = hasSubs ? (own || acc.name) : (u as Account).name
-      if (usedNames.has(name) || name === categoryLabel(u.category)) {
-        const suffix = own || categoryLabel(u.category)
-        // 主账户名恰好等于分类名（如「房贷」）时加前缀只会得到「房贷 · 房贷」
-        if (acc.name !== suffix) name = `${acc.name} · ${suffix}`
-      }
-      usedNames.add(name)
-
-      const leaf: Leaf = {
-        id: u.id,
-        name,
-        icon: hasSubs ? subAccountIcon(u as SubAccount) : (u as Account).icon,
-        color: hasSubs ? subAccountColor(u as SubAccount, acc.color) : (u as Account).color,
-        value,
-      }
-      const list = byCat.get(u.category)
-      if (list) list.push(leaf)
-      else byCat.set(u.category, [leaf])
+      // 先只算「裸名」：子账户有名字就用名字，没名字退回主账户名（分类名在组标题里，不重复）。
+      // 要不要补后缀必须等所有行都收齐再统一判断 —— 边生成边去重只会给后出现的那条加后缀，
+      // 同一个账户的两个未命名子账户就会一条带后缀、一条不带。
+      const own = hasSubs ? ((u as SubAccount).name ?? '').trim() : ''
+      const rawName = hasSubs ? (own || acc.name) : (u as Account).name
+      items.push({ u, acc, own, rawName, value })
       sum = sum.add(value)
+    }
+
+    // 第二遍：裸名重名（同账户多个未命名子账户）或恰好等于分类名时，统一补「主账户 · 子账户/分类」，
+    // 保证每个账户下的各条要么全带后缀、要么全不带，不会出现一条一个样。
+    const nameCount = new Map<string, number>()
+    for (const it of items) nameCount.set(it.rawName, (nameCount.get(it.rawName) ?? 0) + 1)
+    for (const it of items) {
+      const needSuffix = (nameCount.get(it.rawName) ?? 0) > 1 || it.rawName === categoryLabel(it.u.category)
+      const suffix = it.own || categoryLabel(it.u.category)
+      // 主账户名恰好等于后缀（如「房贷」）时再加前缀只会得到「房贷 · 房贷」
+      const name = needSuffix && it.acc.name !== suffix ? `${it.acc.name} · ${suffix}` : it.rawName
+      const leaf: Leaf = {
+        id: it.u.id,
+        name,
+        icon: hasSubs ? subAccountIcon(it.u as SubAccount, it.acc.icon) : (it.u as Account).icon,
+        // 叶子徽标底色保留「无色」原值；resolveChartColor 会把 transparent 变成蓝色
+        color: hasSubs ? subAccountColor(it.u as SubAccount, it.acc.color) : (it.u as Account).color,
+        value: it.value,
+      }
+      const list = byCat.get(it.u.category)
+      if (list) list.push(leaf)
+      else byCat.set(it.u.category, [leaf])
     }
 
     const out: Group[] = [...byCat.entries()].map(([key, leaves]) => {
@@ -199,8 +207,8 @@ export default function BalanceFlowChart({
                     <div key={l.id} className="flex items-center gap-2 min-h-6 py-0.5 pr-1">
                       <span className="w-28 lg:w-44 shrink-0 flex items-center gap-2 pl-4 lg:pl-6 min-w-0">
                         <span
-                          className="w-4 h-4 rounded flex items-center justify-center text-white shrink-0"
-                          style={{ backgroundColor: l.color }}
+                          className={`w-4 h-4 rounded flex items-center justify-center shrink-0 ${isNoColor(l.color) ? 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300' : 'text-white'}`}
+                          style={isNoColor(l.color) ? undefined : { backgroundColor: l.color }}
                         >
                           <Icon name={l.icon} size={10} />
                         </span>

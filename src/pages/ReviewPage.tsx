@@ -1,14 +1,16 @@
-import { useEffect, useMemo, useState } from 'react'
-import { useParams, useNavigate } from 'react-router-dom'
-import { ArrowLeft, Check, Plus, Info, Sparkles } from 'lucide-react'
-import { useAccounts, useSnapshots, useExchangeRates, useMonthlyReview, useSubAccounts } from '@/hooks/useData'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { useParams, useNavigate, useSearchParams, Link } from 'react-router-dom'
+import { Check, Plus, Info, Sparkles, ChevronLeft, ChevronRight, ChevronDown } from 'lucide-react'
+import { useAccounts, useSnapshots, useExchangeRates, useMonthlyReview, useMonthlyReviews, useSubAccounts } from '@/hooks/useData'
 import { useSettingsStore } from '@/store/settings'
 import { db } from '@/db'
-import { summarizeMonth, formatMoney, pctChange, nearestPriorMonth, assessDebtHealth } from '@/lib/money'
-import { prevMonth, formatMonth } from '@/lib/date'
-import { useGoBack } from '@/hooks/useGoBack'
+import { summarizeMonth, formatMoney, pctChange, nearestPriorMonth, assessDebtHealth, allMonths } from '@/lib/money'
+import { prevMonth, nextMonth, currentMonth, formatMonth } from '@/lib/date'
+import { MonthPicker } from '@/components/MonthPicker'
+import { useSwipeGesture } from '@/hooks/useSwipeGesture'
 import NetChangeBreakdown from '@/components/NetChangeBreakdown'
 import CompositionShift from '@/components/CompositionShift'
+import AnnualReviewSection from '@/components/AnnualReviewSection'
 import { writeFileAutoBackup } from '@/lib/backup-file'
 import { needsBackupReminder, daysSinceBackup } from '@/lib/backup-health'
 import { useToast } from '@/components/Toast'
@@ -32,12 +34,25 @@ const TAG_KEYS: Record<string, string> = {
 }
 
 export default function ReviewPage() {
-  const { month = '' } = useParams()
+  const { month: routeMonth } = useParams()
   const navigate = useNavigate()
-  const goBack = useGoBack(`/entry/${month}`)
+  const [searchParams, setSearchParams] = useSearchParams()
+  const activeView = searchParams.get('view') === 'annual' ? 'annual' : 'monthly'
+  const switchView = (v: 'monthly' | 'annual') =>
+    setSearchParams(v === 'annual' ? { view: 'annual' } : {}, { replace: true })
   const accounts = useAccounts()
   const subAccounts = useSubAccounts()
   const snapshots = useSnapshots()
+  const reviews = useMonthlyReviews()
+  const months = useMemo(() => allMonths(snapshots), [snapshots])
+  const years = useMemo(() => [...new Set(months.map((m) => m.slice(0, 4)))].sort(), [months])
+  const month = routeMonth ?? (months.length > 0 ? months[months.length - 1] : currentMonth())
+  const firstDataMonth = months[0]
+  const [yearOverride, setYearOverride] = useState<string | null>(null)
+  const selectedYear = yearOverride && years.includes(yearOverride)
+    ? yearOverride
+    : (years.includes(month.slice(0, 4)) ? month.slice(0, 4) : (years[years.length - 1] ?? month.slice(0, 4)))
+  const yearIndex = years.indexOf(selectedYear)
   const rates = useExchangeRates()
   const existingReview = useMonthlyReview(month)
   const { settings } = useSettingsStore()
@@ -52,11 +67,29 @@ export default function ReviewPage() {
   const [newTag, setNewTag] = useState('')
   const [showTagInput, setShowTagInput] = useState(false)
   const [showCompleteModal, setShowCompleteModal] = useState(false)
+  const [showMonthPicker, setShowMonthPicker] = useState(false)
 
   useEffect(() => {
     setNote(existingReview?.note ?? '')
     setSelectedTags(existingReview?.tags ?? [])
-  }, [existingReview?.note, existingReview?.tags])
+  }, [month, existingReview?.note, existingReview?.tags])
+
+  function goPrev() {
+    const pm = prevMonth(month)
+    if (firstDataMonth && pm < firstDataMonth) return
+    navigate(`/review/${pm}`, { replace: true })
+  }
+
+  function goNext() {
+    const nm = nextMonth(month)
+    if (nm <= currentMonth()) navigate(`/review/${nm}`, { replace: true })
+  }
+
+  const swipeRef = useRef<HTMLDivElement>(null)
+  useSwipeGesture(swipeRef, {
+    onLeft: goNext,
+    onRight: goPrev,
+  })
 
   const knownTags = useMemo(() => {
     const set = new Set<string>(TAGS)
@@ -127,12 +160,108 @@ export default function ReviewPage() {
     setShowCompleteModal(true)
   }
 
-  return (<>
-    <div className="px-4 lg:px-8 pt-4 pb-8">
-      <div className="flex items-center gap-3 mb-5">
-        <button onClick={goBack} className="btn-ghost p-2 -ml-2" aria-label={t('common.back')} title={t('common.back')}><ArrowLeft size={20} /></button>
-        <h1 className="text-xl font-bold">{t('review.month_suffix', { month: formatMonth(month) })}</h1>
+  if (!routeMonth && months.length === 0) {
+    return (
+      <div className="px-4 lg:px-8 pt-4 pb-8">
+        <h1 className="text-2xl font-bold mb-4">{t('review.title')}</h1>
+        <div className="card p-8 text-center">
+          <p className="text-slate-500 mb-4">{t('review.no_data')}</p>
+          <Link to="/entry" className="btn-primary">{t('dashboard.start_entry')}</Link>
+        </div>
       </div>
+    )
+  }
+
+  return (<>
+    <div ref={swipeRef} className="px-4 lg:px-8 pt-4 pb-8">
+      <div className="flex items-center justify-between mb-4">
+        <h1 className="text-2xl font-bold">{t('review.title')}</h1>
+        {activeView === 'monthly' ? (
+          <div className="flex items-center gap-1">
+            <button
+              onClick={goPrev}
+              disabled={!!firstDataMonth && prevMonth(month) < firstDataMonth}
+              className="btn-ghost p-1.5 disabled:opacity-30"
+            >
+              <ChevronLeft size={18} />
+            </button>
+            <button
+              onClick={() => setShowMonthPicker(true)}
+              className="flex items-center gap-1 px-1.5 py-1.5 rounded-xl hover:bg-slate-200/60 dark:hover:bg-slate-800/60 transition-colors group"
+            >
+              <span className="text-sm font-medium min-w-[4.5em] text-center">{formatMonth(month)}</span>
+              <ChevronDown size={14} className="text-slate-400 group-hover:text-brand-500 transition-colors" />
+            </button>
+            <button
+              onClick={goNext}
+              disabled={month >= currentMonth()}
+              className="btn-ghost p-1.5 disabled:opacity-30"
+            >
+              <ChevronRight size={18} />
+            </button>
+          </div>
+        ) : (
+          <div className="flex items-center gap-1">
+            <button
+              onClick={() => yearIndex > 0 && setYearOverride(years[yearIndex - 1])}
+              disabled={yearIndex <= 0}
+              className="btn-ghost p-1.5 disabled:opacity-30"
+            >
+              <ChevronLeft size={18} />
+            </button>
+            <span className="text-sm font-medium min-w-[3.5em] text-center">
+              {t('review.year_suffix', { year: selectedYear })}
+            </span>
+            <button
+              onClick={() => yearIndex >= 0 && yearIndex < years.length - 1 && setYearOverride(years[yearIndex + 1])}
+              disabled={yearIndex === -1 || yearIndex >= years.length - 1}
+              className="btn-ghost p-1.5 disabled:opacity-30"
+            >
+              <ChevronRight size={18} />
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* 二级分段切换：月度复盘 / 年度复盘 */}
+      <div className="flex items-center rounded-xl bg-slate-100 dark:bg-slate-800 p-1 mb-4">
+        <button
+          onClick={() => switchView('monthly')}
+          className={`flex-1 py-1.5 rounded-lg text-sm font-medium transition-colors ${
+            activeView === 'monthly'
+              ? 'bg-white dark:bg-slate-700 text-slate-800 dark:text-slate-100 shadow-sm'
+              : 'text-slate-500 hover:text-slate-700 dark:hover:text-slate-300'
+          }`}
+        >
+          {t('review.tab_monthly')}
+        </button>
+        <button
+          onClick={() => switchView('annual')}
+          className={`flex-1 py-1.5 rounded-lg text-sm font-medium transition-colors ${
+            activeView === 'annual'
+              ? 'bg-white dark:bg-slate-700 text-slate-800 dark:text-slate-100 shadow-sm'
+              : 'text-slate-500 hover:text-slate-700 dark:hover:text-slate-300'
+          }`}
+        >
+          {t('review.tab_annual')}
+        </button>
+      </div>
+
+      {activeView === 'annual' ? (
+        <AnnualReviewSection
+          accounts={accounts}
+          subAccounts={subAccounts}
+          snapshots={snapshots}
+          rates={rates}
+          reviews={reviews}
+          year={selectedYear}
+          base={base}
+          hide={hide}
+          invert={invert}
+          tagKeys={TAG_KEYS}
+          onSelectMonth={(m) => navigate(`/review/${m}`)}
+        />
+      ) : (<>
 
       <div className="card p-5 mb-4 text-center">
         <div className="text-sm text-slate-500 mb-1">{t("review.month_net_worth")}</div>
@@ -232,6 +361,7 @@ export default function ReviewPage() {
             priorMonth={priorMonthKey}
             base={base}
             hide={hide}
+            invert={invert}
           />
         </div>
       )}
@@ -353,6 +483,18 @@ export default function ReviewPage() {
         </div>
       </div>
     )}
+    {activeView === 'monthly' && showMonthPicker && (
+      <MonthPicker
+        month={month}
+        availableMonths={months.length > 0 ? months : undefined}
+        onSelect={(m) => {
+          navigate(`/review/${m}`, { replace: true })
+          setShowMonthPicker(false)
+        }}
+        onClose={() => setShowMonthPicker(false)}
+      />
+    )}
+    </>)}
     </div>
 
 

@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { render, screen, waitFor, cleanup } from '@testing-library/react'
+import { render, screen, waitFor, cleanup, fireEvent } from '@testing-library/react'
 import { MemoryRouter, Routes, Route } from 'react-router-dom'
 import { I18nProvider } from '@/lib/i18n'
 import { db } from '@/db'
@@ -83,5 +83,14 @@ describe('AccountDetailPage 账户趋势', () => {
     renderPage()
     await waitFor(() => expect(screen.getByText('FUTU · 投资(基金/股票)')).toBeTruthy())
     await waitFor(() => expect(screen.getByText('¥1,200.00')).toBeTruthy())
+  })
+
+  it('隐私模式下，子账户月度明细表的余额与环比变动均应遮挡', async () => {
+    useSettingsStore.setState({ settings: { base_currency: 'CNY', privacy_mode: true } as any, ready: true } as any)
+    renderPage()
+    const rowBtn = await waitFor(() => screen.getByText('FUTU · 投资(基金/股票)'))
+    fireEvent.click(rowBtn)
+    await waitFor(() => expect(screen.queryByText('+200.00')).toBeNull())
+    expect(screen.getAllByText('****').length).toBeGreaterThanOrEqual(2)
   })
 })

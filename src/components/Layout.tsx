@@ -1,5 +1,5 @@
 import { NavLink, Outlet, useLocation } from 'react-router-dom'
-import { LayoutDashboard, PenLine, BarChart3, Wallet, Settings, Scale, Eye, EyeOff } from 'lucide-react'
+import { LayoutDashboard, PenLine, ClipboardList, BarChart3, Wallet, Settings, Eye, EyeOff } from 'lucide-react'
 import { useSettingsStore } from '@/store/settings'
 import { useTranslation } from '@/lib/i18n'
 import clsx from 'clsx'
@@ -7,8 +7,8 @@ import clsx from 'clsx'
 const tabKeys = [
   { to: '/', key: 'nav.overview', icon: LayoutDashboard, end: true },
   { to: '/entry', key: 'nav.entry', icon: PenLine },
+  { to: '/review', key: 'nav.review', icon: ClipboardList },
   { to: '/analytics', key: 'nav.analytics', icon: BarChart3 },
-  { to: '/compare', key: 'nav.compare', icon: Scale },
   { to: '/accounts', key: 'nav.accounts', icon: Wallet },
   { to: '/settings', key: 'nav.settings', icon: Settings },
 ]
@@ -79,7 +79,7 @@ export default function Layout() {
           <NavItems orientation="side" />
         </nav>
         <div className="px-5 py-4 text-[11px] text-slate-300 dark:text-slate-600">
-          v0.1.0 · {t('settings.local_only')}
+          v{__APP_VERSION__} · {t('settings.local_only')}
         </div>
       </aside>
 

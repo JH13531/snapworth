@@ -1,13 +1,20 @@
 import { useState, useMemo, useEffect, useRef } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { Plus, Archive, Pencil, GripVertical, Search, X, MoreVertical, ChevronDown } from 'lucide-react'
+import { Plus, Archive, Pencil, GripVertical, Search, X, MoreVertical, ChevronDown, TrendingUp } from 'lucide-react'
 import { useAllAccounts, useSubAccountsWithReady, useSnapshots, useExchangeRates } from '@/hooks/useData'
 import { useSettingsStore } from '@/store/settings'
 import { Icon } from '@/components/Icon'
 import { FilterDropdown } from '@/components/FilterDropdown'
-import { categoryLabel, type Account, type SubAccount, subAccountName, subAccountIcon, subAccountColor } from '@/types'
+import { categoryLabel, type Account, type SubAccount, subAccountName, subAccountIcon, subAccountColor, isNoColor } from '@/types'
 import { currentMonth, formatMonthShort } from '@/lib/date'
-import { summarizeAccountMonth, formatMoney } from '@/lib/money'
+import Decimal from 'decimal.js'
+import { summarizeAccountMonth, formatMoney, pctChange } from '@/lib/money'
+import {
+  MiniSparkline,
+  AccountTrendPopover,
+  resolveTrendColor,
+  type AccountTrendData,
+} from '@/components/AccountSparkline'
 import { db } from '@/db'
 import {
   DndContext,
@@ -25,7 +32,7 @@ import {
   SortableContext,
   sortableKeyboardCoordinates,
   useSortable,
-  rectSortingStrategy,
+  verticalListSortingStrategy,
 } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import { useToast } from '@/components/Toast'
@@ -39,6 +46,10 @@ function SortableAccountCard({
   onArchive,
   filterCategory,
   balance,
+  trend,
+  base,
+  hide,
+  invert,
 }: {
   account: Account
   subAccounts: SubAccount[]
@@ -48,6 +59,10 @@ function SortableAccountCard({
   filterCategory?: string
   /** 最近一次记录的余额；month 仅在不是全局最新月份时给出，用于提示数据旧到哪个月 */
   balance?: { text: string; month: string }
+  trend?: AccountTrendData
+  base: string
+  hide: boolean
+  invert: boolean
 }) {
   const {
     attributes,
@@ -61,8 +76,40 @@ function SortableAccountCard({
   const [menuOpen, setMenuOpen] = useState(false)
   const [archiveDialogOpen, setArchiveDialogOpen] = useState(false)
   const [archiveMonth, setArchiveMonth] = useState(currentMonth())
+  const [hovered, setHovered] = useState(false)
+  const enterTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const leaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const menuRef = useRef<HTMLDivElement>(null)
   const { t } = useTranslation()
+
+  useEffect(() => {
+    return () => {
+      if (enterTimerRef.current) clearTimeout(enterTimerRef.current)
+      if (leaveTimerRef.current) clearTimeout(leaveTimerRef.current)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (isDragging || menuOpen) {
+      if (enterTimerRef.current) clearTimeout(enterTimerRef.current)
+      if (leaveTimerRef.current) clearTimeout(leaveTimerRef.current)
+      setHovered(false)
+    }
+  }, [isDragging, menuOpen])
+
+  function handleMouseEnter() {
+    if (!trend || isDragging || menuOpen) return
+    if (leaveTimerRef.current) clearTimeout(leaveTimerRef.current)
+    if (hovered) return
+    if (enterTimerRef.current) clearTimeout(enterTimerRef.current)
+    enterTimerRef.current = setTimeout(() => setHovered(true), 220)
+  }
+
+  function handleMouseLeave() {
+    if (enterTimerRef.current) clearTimeout(enterTimerRef.current)
+    if (leaveTimerRef.current) clearTimeout(leaveTimerRef.current)
+    leaveTimerRef.current = setTimeout(() => setHovered(false), 160)
+  }
 
   useEffect(() => {
     if (!menuOpen) return
@@ -92,12 +139,31 @@ function SortableAccountCard({
     ? [...new Set(showSubs.map((s) => s.category))].map(categoryLabel).join(' · ')
     : ''
 
+  const sparkColor = trend ? resolveTrendColor(trend.delta, trend.isLiability, invert).hex : '#94a3b8'
+
   return (
     <div
       ref={setNodeRef}
       style={style}
+      onMouseEnter={handleMouseEnter}
+      onMouseLeave={handleMouseLeave}
       className={`card relative ${isDragging ? 'overflow-hidden shadow-2xl ring-2 ring-brand-500/40 bg-brand-50/50 dark:bg-brand-950/20' : 'overflow-visible'}`}
     >
+      {hovered && trend && !isDragging && !menuOpen && (
+        <div
+          onMouseEnter={handleMouseEnter}
+          onMouseLeave={handleMouseLeave}
+          className="hidden lg:block absolute right-4 bottom-full pb-2 z-40"
+        >
+          <AccountTrendPopover
+            accountName={account.name}
+            trend={trend}
+            base={base}
+            hide={hide}
+            invert={invert}
+          />
+        </div>
+      )}
       <div className="flex items-center gap-2 p-2.5">
         <button
           {...attributes}
@@ -112,28 +178,27 @@ function SortableAccountCard({
           className="flex-1 flex items-center gap-2 min-w-0 text-left"
         >
           <div
-            className="w-8 h-8 rounded-lg flex items-center justify-center text-white shrink-0"
+            className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${isNoColor(account.color) ? 'text-slate-700 dark:text-slate-200' : 'text-white'}`}
             style={{ backgroundColor: account.color }}
           >
             <Icon name={account.icon} size={16} />
           </div>
           <div className="flex-1 min-w-0">
-            <div className="flex items-baseline gap-2">
-              <span className="flex-1 min-w-0 text-sm font-medium truncate">{account.name}</span>
-              {balance && (
-                <span className="shrink-0 text-[13px] font-semibold tabular-nums text-slate-700 dark:text-slate-200">
-                  {balance.text}
-                  {balance.month && (
-                    <span className="ml-0.5 text-[10px] font-normal text-slate-400">{balance.month}</span>
-                  )}
-                </span>
-              )}
-            </div>
+            <div className="text-sm font-medium truncate">{account.name}</div>
             <div className="text-[11px] text-slate-400 truncate">
               {t('accounts.subaccount_count', { count: showSubs.length })}
               {catSummary && ` · ${catSummary}`}
             </div>
           </div>
+          {trend && <MiniSparkline points={trend.points} color={sparkColor} className="mr-1" />}
+          {balance && (
+            <span className="shrink-0 text-[13px] font-semibold tabular-nums text-slate-700 dark:text-slate-200">
+              {balance.text}
+              {balance.month && (
+                <span className="ml-0.5 text-[10px] font-normal text-slate-400">{balance.month}</span>
+              )}
+            </span>
+          )}
           <ChevronDown size={16} className={`text-slate-400 transition-transform shrink-0 ${expanded ? '' : '-rotate-90'}`} />
         </button>
         <div className="relative shrink-0" ref={menuRef}>
@@ -144,7 +209,14 @@ function SortableAccountCard({
             <MoreVertical size={14} />
           </button>
           {menuOpen && (
-            <div className="absolute right-0 top-full mt-1 w-32 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 shadow-lg z-20 py-1 text-sm">
+            <div className="absolute right-0 top-full mt-1 w-36 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 shadow-lg z-20 py-1 text-sm">
+              <Link
+                to={`/accounts/${account.id}`}
+                onClick={() => setMenuOpen(false)}
+                className="flex items-center gap-2 px-3 py-2 hover:bg-slate-50 dark:hover:bg-slate-700"
+              >
+                <TrendingUp size={14} /> {t('accounts.view_detail')}
+              </Link>
               <Link
                 to={`/accounts/${account.id}/edit`}
                 onClick={() => setMenuOpen(false)}
@@ -172,10 +244,10 @@ function SortableAccountCard({
                 className="flex items-center gap-2.5 px-2 py-1.5 rounded-lg hover:bg-white dark:hover:bg-slate-800/70"
               >
                 <div
-                  className="w-6 h-6 rounded-md flex items-center justify-center text-white shrink-0"
+                  className={`w-6 h-6 rounded-md flex items-center justify-center shrink-0 ${isNoColor(subAccountColor(sa, account.color)) ? 'text-slate-700 dark:text-slate-200' : 'text-white'}`}
                   style={{ backgroundColor: subAccountColor(sa, account.color) }}
                 >
-                  <Icon name={subAccountIcon(sa)} size={12} />
+                  <Icon name={subAccountIcon(sa, account.icon)} size={12} />
                 </div>
                 <div className="flex-1 min-w-0">
                   <div className="text-sm truncate">{subAccountName(sa, account.name)}</div>
@@ -195,12 +267,20 @@ function SortableAccountCard({
               </div>
             )
           })}
-          <Link
-            to={`/accounts/${account.id}/edit`}
-            className="flex items-center justify-center gap-1.5 py-2 text-xs text-brand-600 hover:bg-white dark:hover:bg-slate-800/70 rounded-lg w-full"
-          >
-            <Plus size={13} /> {t('accounts.manage_subaccounts')}
-          </Link>
+          <div className="grid grid-cols-2 gap-1.5 pt-1">
+            <Link
+              to={`/accounts/${account.id}`}
+              className="flex items-center justify-center gap-1.5 py-2 text-xs text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800/70 rounded-lg"
+            >
+              <TrendingUp size={13} /> {t('accounts.view_detail')}
+            </Link>
+            <Link
+              to={`/accounts/${account.id}/edit`}
+              className="flex items-center justify-center gap-1.5 py-2 text-xs text-brand-600 hover:bg-white dark:hover:bg-slate-800/70 rounded-lg"
+            >
+              <Plus size={13} /> {t('accounts.manage_subaccounts')}
+            </Link>
+          </div>
         </div>
       )}
 
@@ -248,6 +328,7 @@ export default function AccountsPage() {
   const { settings } = useSettingsStore()
   const base = settings?.base_currency ?? 'CNY'
   const hide = settings?.privacy_mode ?? false
+  const invert = settings?.invert_change_color ?? false
   const { t } = useTranslation()
   const [searchParams, setSearchParams] = useSearchParams()
   const [filterType, setFilterType] = useState<'all' | 'asset' | 'liability'>('all')
@@ -307,6 +388,40 @@ export default function AccountsPage() {
     }
     return out
   }, [accounts, snapshots, rates, base, hide, subsByAccount])
+
+  /** 每个账户近 12 个有数据月份的折算余额序列，用于卡片内嵌迷你折线与桌面端 hover 趋势浮层。 */
+  const trendInfo = useMemo(() => {
+    const monthsByAccount = new Map<string, Set<string>>()
+    for (const s of snapshots) {
+      let set = monthsByAccount.get(s.account_id)
+      if (!set) {
+        set = new Set<string>()
+        monthsByAccount.set(s.account_id, set)
+      }
+      set.add(s.month)
+    }
+    const out = new Map<string, AccountTrendData>()
+    for (const a of accounts) {
+      const mSet = monthsByAccount.get(a.id)
+      if (!mSet || mSet.size < 2) continue
+      const sortedMonths = [...mSet].sort().slice(-12)
+      const subs = subsByAccount.get(a.id) ?? []
+      const points = sortedMonths.map((m) => ({
+        month: m,
+        value: summarizeAccountMonth(a, subs, snapshots, rates, m, base).toNumber(),
+      }))
+      const first = new Decimal(points[0].value)
+      const last = new Decimal(points[points.length - 1].value)
+      const delta = last.sub(first)
+      const pct = pctChange(last, first)
+      const activeSubs = subs.filter((s) => !s.archived)
+      const isLiability = activeSubs.length > 0
+        ? activeSubs.every((s) => s.type === 'liability')
+        : a.type === 'liability'
+      out.set(a.id, { points, delta, pct, isLiability })
+    }
+    return out
+  }, [accounts, snapshots, rates, base, subsByAccount])
 
   const categories = useMemo(() => {
     const set = new Set<string>()
@@ -487,8 +602,8 @@ export default function AccountsPage() {
           onDragEnd={handleDragEnd}
         >
           {/* 单列到 lg：手机上两列只剩 ~150px，金额一栏就要 100px，账户名会被挤没 */}
-          <SortableContext items={filtered.map((a) => a.id)} strategy={rectSortingStrategy}>
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-2 mb-6">
+          <SortableContext items={filtered.map((a) => a.id)} strategy={verticalListSortingStrategy}>
+            <div className="space-y-2 mb-6">
               {filtered.map((a) => (
                 <SortableAccountCard
                   key={a.id}
@@ -499,6 +614,10 @@ export default function AccountsPage() {
                   onArchive={(month) => toggleArchive(a.id, true, month)}
                   filterCategory={filterCategory}
                   balance={balanceInfo.get(a.id)}
+                  trend={trendInfo.get(a.id)}
+                  base={base}
+                  hide={hide}
+                  invert={invert}
                 />
               ))}
             </div>

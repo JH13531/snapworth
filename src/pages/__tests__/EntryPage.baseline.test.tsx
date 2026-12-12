@@ -82,4 +82,56 @@ describe('EntryPage 子账户对比基线', () => {
     // 第一个输入框（s_old 活期）应被填入 1,000.00
     await waitFor(() => expect(inputs[0].value).toBe('1,000.00'))
   })
+
+  it('清空已保存月份的子账户余额后，顶部实时净资产应随之归零', async () => {
+    await db.snapshots.add({
+      id: 'n2', account_id: 'a1', sub_account_id: 's_old', month: '2026-09',
+      balance: '1500', currency: 'CNY', created_at: '', updated_at: '',
+    } as any)
+    renderEntry('2026-09')
+    await waitFor(() => expect(screen.getByText('¥1,500.00')).toBeTruthy())
+
+    const inputs = screen.getAllByPlaceholderText('0.00') as HTMLInputElement[]
+    fireEvent.focus(inputs[0])
+    fireEvent.change(inputs[0], { target: { value: '' } })
+    fireEvent.blur(inputs[0])
+
+    await waitFor(() => expect(screen.getByText('¥0.00')).toBeTruthy())
+  })
+
+  it('主账户分组小计按汇率折算为基准币种', async () => {
+    await db.subAccounts.add({
+      id: 's_usd', account_id: 'a1', name: '美元活期', type: 'asset', category: 'cash',
+      currency: 'USD', include_in_networth: true, archived: false, sort_order: 2,
+      created_at: '', updated_at: '',
+    } as any)
+    await db.exchangeRates.add({
+      month: '2026-09', currency: 'USD', rate_to_base: '7',
+      created_at: '', updated_at: '',
+    } as any)
+    await db.snapshots.bulkAdd([
+      { id: 'n2', account_id: 'a1', sub_account_id: 's_old', month: '2026-09', balance: '1000', currency: 'CNY', created_at: '', updated_at: '' },
+      { id: 'n3', account_id: 'a1', sub_account_id: 's_usd', month: '2026-09', balance: '100', currency: 'USD', created_at: '', updated_at: '' },
+    ] as any)
+
+    renderEntry('2026-09')
+    // 1000 + 100*7 = ¥1,700.00，顶部净资产与主账户分组小计均应为 ¥1,700.00
+    await waitFor(() => expect(screen.getAllByText('¥1,700.00').length).toBeGreaterThanOrEqual(2))
+  })
+
+  it('键盘连录：Enter 跳到下一个输入框，辅助按钮 tabIndex=-1，enterKeyHint 正确设置', async () => {
+    renderEntry('2026-09')
+    const sameAsBtn = await waitFor(() => screen.getByText('同上'))
+    expect(sameAsBtn.tabIndex).toBe(-1)
+
+    const inputs = screen.getAllByPlaceholderText('0.00') as HTMLInputElement[]
+    expect(inputs.length).toBe(2)
+    expect(inputs[0].getAttribute('enterkeyhint')).toBe('next')
+    expect(inputs[1].getAttribute('enterkeyhint')).toBe('done')
+
+    inputs[0].focus()
+    expect(document.activeElement).toBe(inputs[0])
+    fireEvent.keyDown(inputs[0], { key: 'Enter', code: 'Enter' })
+    expect(document.activeElement).toBe(inputs[1])
+  })
 })

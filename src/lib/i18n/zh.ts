@@ -40,6 +40,8 @@ const zh = {
 
   'nav.entry': '记账',
 
+  'nav.review': '复盘',
+
   'nav.analytics': '分析',
 
   'nav.accounts': '账户',
@@ -87,6 +89,7 @@ const zh = {
   'dashboard.record_this_month': '记本月',
 
   'dashboard.view_this_month': '查看本月',
+  'dashboard.view_review': '本月复盘',
 
   'dashboard.net_worth_goal': '净资产目标',
 
@@ -210,6 +213,7 @@ const zh = {
   'accounts.empty': '还没有账户，点击右上角添加',
 
   'accounts.manage_subaccounts': '管理子账户',
+  'accounts.view_detail': '查看趋势与明细',
 
   'accounts.subaccount_count': '{count} 个子账户',
 
@@ -303,6 +307,7 @@ const zh = {
 
 
   // 分析页
+  'analytics.view_review': '当月复盘',
 
   'analytics.title': '分析',
 
@@ -429,7 +434,23 @@ const zh = {
 
   'account_edit.custom_emoji': '或粘贴自定义 emoji',
 
-  'account_edit.emoji_hint': 'Emoji（也可直接粘贴任意 emoji）',
+  'account_edit.emoji_hint': 'Emoji、自定义文字或上传图片',
+
+  'account_edit.custom_icon_placeholder': '输入 1~2 个字或任意 Emoji（如 招 / IB）',
+
+  'account_edit.upload_image': '上传图片',
+
+  'account_edit.remove_image': '移除图片',
+
+  'account_edit.image_invalid': '请选择有效的图片文件（不超过 5MB）',
+
+  'account_edit.crop_title': '裁剪图标',
+
+  'account_edit.crop_hint': '拖动图片调整位置，滑动缩放大小',
+
+  'account_edit.crop_zoom': '缩放',
+
+  'account_edit.no_color': '无颜色',
 
   'account_edit.subaccount_name_placeholder': '留空则显示分类名',
 
@@ -437,6 +458,7 @@ const zh = {
 
   'account_edit.sub_icon': '图标',
   'account_edit.sub_icon_custom': '或粘贴自定义 emoji',
+  'account_edit.sub_icon_inherit_hint': '未单独设置时跟随主账户图标',
   'account_edit.sub_color': '颜色',
   'account_edit.sub_color_preview': '预览',
   'account_edit.sub_reset_style': '恢复继承账户',
@@ -708,6 +730,8 @@ const zh = {
   'breakdown.collapse': '收起',
   'breakdown.no_change': '与上期持平，没有可分解的变动',
   'breakdown.no_accounts': '该分类下没有账户变动',
+  'breakdown.balance_change': '余额变动',
+  'breakdown.fx_impact': '汇率波动',
 
   // 资产结构变化（复盘页）
   'composition_shift.title': '资产结构变化',
@@ -753,6 +777,14 @@ const zh = {
   'analytics.kpi_best_none': '无变动',
   'analytics.kpi_no_data': '无对比数据',
   'analytics.mom_ranking': '环比变动排行',
+  'analytics.tab_structure': '结构与趋势',
+  'analytics.tab_compare': '两月对比',
+  'net_change_bar.title': '月度净变动',
+  'net_change_bar.click_hint': '点击柱子查看当月复盘',
+  'net_change_bar.need_two': '至少需要 2 个月的数据才能展示月度变动',
+  'net_change_bar.avg': '区间月均',
+  'net_change_bar.positive_months': '{up}/{total} 个月正增长',
+  'net_change_bar.tooltip_hint': '点击查看当月复盘',
   'analytics.total_up': '上涨 {count} 个',
   'analytics.total_down': '下跌 {count} 个',
   'analytics.total_net': '净变动',
@@ -804,6 +836,19 @@ const zh = {
   'review.later': '稍后再说',
   'review.view_trend': '查看总览趋势',
   'review.back': '返回',
+  'review.no_data': '还没有可复盘的数据，先去记一笔吧',
+  'review.tab_monthly': '月度复盘',
+  'review.tab_annual': '年度复盘',
+  'review.year_suffix': '{year}年',
+  'review.annual_net_worth': '截至 {month} 净资产',
+  'review.annual_recorded': '已记录月份',
+  'review.annual_recorded_val': '{count} 个月',
+  'review.best_month': '最佳月份',
+  'review.worst_month': '最大回撤',
+  'review.annual_tags_notes': '全年标签与复盘笔记',
+  'review.annual_no_notes': '这一年还没有写过复盘笔记或标签',
+  'review.all_tags': '全部',
+  'review.annual_need_two': '当年仅有单月记录，记录更多月份后可查看全年变动',
 
   // 复盘预设标签
   'tag.salary': '工资',

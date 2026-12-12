@@ -72,6 +72,28 @@ export default function DashboardPage() {
   // 找出因缺少汇率而未计入总资产的账户
   const missingRateAccounts = useMemo(() => {
     if (current.missingRates.length === 0) return []
+    const accountMap = new Map(accounts.map((a) => [a.id, a]))
+    if (subAccounts.length > 0) {
+      const seen = new Set<string>()
+      const result: { name: string; currency: string }[] = []
+      for (const sa of subAccounts) {
+        if (sa.archived || !sa.include_in_networth) continue
+        if (sa.archived_at && month >= sa.archived_at) continue
+        const acc = accountMap.get(sa.account_id)
+        if (!acc || acc.archived || !acc.include_in_networth) continue
+        const snap = snapMap.get(`${sa.account_id}|${month}|${sa.id}`)
+        if (!snap || !snap.balance) continue
+        const cur = snap.currency ?? sa.currency
+        if (cur !== base && current.missingRates.includes(cur)) {
+          const dedupKey = `${sa.account_id}|${cur}`
+          if (!seen.has(dedupKey)) {
+            seen.add(dedupKey)
+            result.push({ name: acc.name, currency: cur })
+          }
+        }
+      }
+      return result
+    }
     return accounts
       .filter((a) => !a.archived && a.include_in_networth)
       .filter((a) => {
@@ -84,7 +106,7 @@ export default function DashboardPage() {
         const snap = snapMap.get(`${a.id}|${month}`)!
         return { name: a.name, currency: snapCurrency(snap, a) }
       })
-  }, [accounts, snapshots, snapMap, month, base, current.missingRates])
+  }, [accounts, subAccounts, snapMap, month, base, current.missingRates])
   // 备份健康提醒：未开启自动备份、且超过 30 天没有留存时才显示。
   // 注意：浏览器内的数据副本不构成真正的备份——清缓存时会和主数据一起丢失。
   const backupStale = needsBackupReminder({
@@ -254,6 +276,14 @@ export default function DashboardPage() {
               <div className="text-xs text-slate-400">
                 {t('dashboard.ytd_change')} {ytdChange.gte(0) ? '+' : ''}{formatMoney(ytdChange, base, hide)}
               </div>
+            )}
+            {hasCurrentMonthData && (
+              <Link
+                to={`/review/${month}`}
+                className="inline-flex items-center gap-0.5 text-xs text-brand-600 dark:text-brand-400 hover:underline font-medium"
+              >
+                {t('dashboard.view_review')} <ChevronRight size={14} />
+              </Link>
             )}
           </div>
         </div>

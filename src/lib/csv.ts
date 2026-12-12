@@ -1,6 +1,7 @@
 import type { Account, SubAccount, Snapshot, ExchangeRate, Settings, AccountType } from '@/types'
 import { categoryLabel, subAccountName } from '@/types'
 import { tl } from '@/lib/i18n-locale'
+import { isImageIcon } from '@/lib/icon-image'
 import { inferAccountMeta } from '@/lib/presets'
 import { rateFor } from '@/lib/money'
 import Decimal from 'decimal.js'
@@ -209,7 +210,7 @@ export function buildExportSections(
       unit.archived ? yes : no,
       unit.archived_at ?? '',
       c.account.hidden ? yes : no,
-      c.sub?.icon ?? c.account.icon,
+      (() => { const ic = c.sub?.icon ?? c.account.icon; return isImageIcon(ic) ? '' : ic })(),
       c.sub?.color ?? c.account.color,
       c.sub?.note ?? c.account.note ?? '',
     ])

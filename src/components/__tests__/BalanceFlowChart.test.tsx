@@ -139,6 +139,27 @@ describe('BalanceFlowChart 构成明细（横向分层条形）', () => {
     expect(screen.getByText(/另有 1 个账户余额为 0/)).toBeTruthy()
   })
 
+  it('同一账户的多个未命名子账户：每一条都补后缀，不会只有后出现的那条带后缀', () => {
+    // 子账户都没起名 → 都退回主账户名「国泰君安」。若不统一补后缀，
+    // 去重只会命中后出现的那条，出现「一条带后缀、一条裸名」的割裂。
+    const oneAccount: Account[] = [
+      { id: 'a1', name: '国泰君安', icon: 'trending-up', color: '#3b82f6', type: 'asset', category: 'investment', currency: 'CNY', include_in_networth: true, hidden: false, archived: false, sort_order: 0, created_at: '', updated_at: '' },
+    ]
+    const twoUnnamedSubs: SubAccount[] = [
+      { id: 's1', account_id: 'a1', name: '', icon: 'trending-up', color: '#3b82f6', type: 'asset', category: 'investment', currency: 'CNY', include_in_networth: true, archived: false, sort_order: 0, created_at: '', updated_at: '' },
+      { id: 's2', account_id: 'a1', name: '', icon: 'wallet', color: '#3b82f6', type: 'asset', category: 'cash', currency: 'CNY', include_in_networth: true, archived: false, sort_order: 1, created_at: '', updated_at: '' },
+    ]
+    const twoSnaps: Snapshot[] = [
+      { id: 'n1', account_id: 'a1', sub_account_id: 's1', month: '2026-09', balance: '100', currency: 'CNY', recorded_at: '', created_at: '', updated_at: '' },
+      { id: 'n2', account_id: 'a1', sub_account_id: 's2', month: '2026-09', balance: '200', currency: 'CNY', recorded_at: '', created_at: '', updated_at: '' },
+    ]
+    renderFlow({ accounts: oneAccount, subAccounts: twoUnnamedSubs, snapshots: twoSnaps })
+    expect(screen.getByText('国泰君安 · 投资(基金/股票)')).toBeTruthy()
+    expect(screen.getByText('国泰君安 · 现金/活期')).toBeTruthy()
+    // 不应再出现裸名的那一行
+    expect(screen.queryByText('国泰君安')).toBeNull()
+  })
+
   it('无数据时给出空状态，不渲染空条', () => {
     renderFlow({ snapshots: [] })
     expect(screen.getByText('暂无数据')).toBeTruthy()

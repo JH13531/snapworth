@@ -23,9 +23,20 @@ describe('subAccountIcon', () => {
     expect(subAccountIcon(makeSub({ icon: 'gem' }))).toBe('gem')
   })
 
-  it('falls back to category icon when no own icon set', () => {
+  it('inherits the parent account icon before falling back to the category icon', () => {
+    const custom = 'data:image/webp;base64,UklGRlwCAABXRUJQVlA4'
+    expect(subAccountIcon(makeSub({ category: 'investment' }), custom)).toBe(custom)
+    expect(subAccountIcon(makeSub({ category: 'investment' }), 'piggy-bank')).toBe('piggy-bank')
+  })
+
+  it('own icon still wins over the inherited account icon', () => {
+    expect(subAccountIcon(makeSub({ icon: 'gem' }), 'piggy-bank')).toBe('gem')
+  })
+
+  it('falls back to category icon when neither own nor account icon is set', () => {
     expect(subAccountIcon(makeSub({ category: 'cash' }))).toBe('wallet')
     expect(subAccountIcon(makeSub({ category: 'investment' }))).toBe('trending-up')
+    expect(subAccountIcon(makeSub({ category: 'investment' }), '')).toBe('trending-up')
   })
 })
 

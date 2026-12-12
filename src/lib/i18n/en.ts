@@ -40,6 +40,8 @@ const en = {
 
   'nav.entry': 'Entry',
 
+  'nav.review': 'Review',
+
   'nav.analytics': 'Analytics',
 
   'nav.accounts': 'Accounts',
@@ -87,6 +89,7 @@ const en = {
   'dashboard.record_this_month': 'Record',
 
   'dashboard.view_this_month': 'View',
+  'dashboard.view_review': 'Monthly review',
 
   'dashboard.net_worth_goal': 'Net Worth Goal',
 
@@ -210,6 +213,7 @@ const en = {
   'accounts.empty': 'No accounts yet. Tap Add in the top right.',
 
   'accounts.manage_subaccounts': 'Manage sub-accounts',
+  'accounts.view_detail': 'Trends & history',
 
   'accounts.subaccount_count': '{count} sub-accounts',
 
@@ -303,6 +307,7 @@ const en = {
 
 
   // Analytics page
+  'analytics.view_review': 'Month review',
 
   'analytics.title': 'Analytics',
 
@@ -429,7 +434,23 @@ const en = {
 
   'account_edit.custom_emoji': 'Or paste custom emoji',
 
-  'account_edit.emoji_hint': 'Emoji (paste any emoji)',
+  'account_edit.emoji_hint': 'Emoji, custom text, or image',
+
+  'account_edit.custom_icon_placeholder': 'Type 1–2 chars or any emoji (e.g. IB)',
+
+  'account_edit.upload_image': 'Upload image',
+
+  'account_edit.remove_image': 'Remove image',
+
+  'account_edit.image_invalid': 'Please choose a valid image file (max 5MB)',
+
+  'account_edit.crop_title': 'Crop icon',
+
+  'account_edit.crop_hint': 'Drag to reposition, slide to zoom',
+
+  'account_edit.crop_zoom': 'Zoom',
+
+  'account_edit.no_color': 'No color',
 
   'account_edit.subaccount_name_placeholder': 'Shows category name if empty',
 
@@ -437,6 +458,7 @@ const en = {
 
   'account_edit.sub_icon': 'Icon',
   'account_edit.sub_icon_custom': 'Or paste a custom emoji',
+  'account_edit.sub_icon_inherit_hint': 'Follows the account icon until you set one',
   'account_edit.sub_color': 'Color',
   'account_edit.sub_color_preview': 'Preview',
   'account_edit.sub_reset_style': 'Inherit from account',
@@ -708,6 +730,8 @@ const en = {
   'breakdown.collapse': 'Collapse',
   'breakdown.no_change': 'No change versus the prior period',
   'breakdown.no_accounts': 'No account changed in this category',
+  'breakdown.balance_change': 'Balance',
+  'breakdown.fx_impact': 'FX',
 
   // Composition shift (review page)
   'composition_shift.title': 'How the mix shifted',
@@ -753,6 +777,14 @@ const en = {
   'analytics.kpi_best_none': 'No change',
   'analytics.kpi_no_data': 'No prior data',
   'analytics.mom_ranking': 'Month-over-month changes',
+  'analytics.tab_structure': 'Structure & Trends',
+  'analytics.tab_compare': 'Compare',
+  'net_change_bar.title': 'Monthly Net Change',
+  'net_change_bar.click_hint': 'Click a bar to view review',
+  'net_change_bar.need_two': 'Record at least 2 months to see monthly changes',
+  'net_change_bar.avg': 'Avg',
+  'net_change_bar.positive_months': '{up}/{total} positive months',
+  'net_change_bar.tooltip_hint': 'Click to view review',
   'analytics.total_up': '{count} up',
   'analytics.total_down': '{count} down',
   'analytics.total_net': 'Net',
@@ -804,6 +836,19 @@ const en = {
   'review.later': 'Later',
   'review.view_trend': 'View trend',
   'review.back': 'Back',
+  'review.no_data': 'No data to review yet — record a month first',
+  'review.tab_monthly': 'Monthly',
+  'review.tab_annual': 'Annual',
+  'review.year_suffix': '{year}',
+  'review.annual_net_worth': 'Net worth as of {month}',
+  'review.annual_recorded': 'Recorded',
+  'review.annual_recorded_val': '{count} mo',
+  'review.best_month': 'Best month',
+  'review.worst_month': 'Worst month',
+  'review.annual_tags_notes': 'Annual tags & notes',
+  'review.annual_no_notes': 'No review notes or tags recorded for this year',
+  'review.all_tags': 'All',
+  'review.annual_need_two': 'Only one month recorded — add more months to see annual changes',
 
   // Preset review tags
   'tag.salary': 'Salary',

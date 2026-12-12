@@ -6,7 +6,6 @@ import { I18nProvider, useTranslation } from '@/lib/i18n'
 import DashboardPage from '@/pages/DashboardPage'
 import EntryPage from '@/pages/EntryPage'
 import AnalyticsPage from '@/pages/AnalyticsPage'
-import ComparePage from '@/pages/ComparePage'
 import AccountsPage from '@/pages/AccountsPage'
 import AccountEditPage from '@/pages/AccountEditPage'
 import AccountDetailPage from '@/pages/AccountDetailPage'
@@ -52,15 +51,16 @@ function AppRoutes() {
             <Route path="/" element={<DashboardPage />} />
             <Route path="/entry" element={<EntryPage />} />
             <Route path="/entry/:month" element={<EntryPage />} />
+            <Route path="/review" element={<ReviewPage />} />
+            <Route path="/review/:month" element={<ReviewPage />} />
             <Route path="/analytics" element={<AnalyticsPage />} />
-            <Route path="/compare" element={<ComparePage />} />
+            <Route path="/compare" element={<Navigate to="/analytics?tab=compare" replace />} />
             <Route path="/accounts" element={<AccountsPage />} />
             <Route path="/settings" element={<SettingsPage />} />
           </Route>
           <Route path="/accounts/new" element={<AccountEditPage />} />
           <Route path="/accounts/:id/edit" element={<AccountEditPage />} />
           <Route path="/accounts/:id" element={<AccountDetailPage />} />
-          <Route path="/review/:month" element={<ReviewPage />} />
           <Route path="/settings/rates" element={<RatesPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

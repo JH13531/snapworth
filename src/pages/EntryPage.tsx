@@ -5,9 +5,9 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { useAccountsWithReady, useExchangeRates, useSubAccountsWithReady } from '@/hooks/useData'
 import { useSettingsStore } from '@/store/settings'
 import { db, uuid } from '@/db'
-import { type Account, type SubAccount, subAccountName, subAccountIcon, subAccountColor } from '@/types'
+import { type Account, type SubAccount, subAccountName, subAccountIcon, subAccountColor, isNoColor } from '@/types'
 import { currentMonth, prevMonth, nextMonth, formatMonth } from '@/lib/date'
-import { summarizeMonth, formatMoney, pctChange, nearestPriorMonth } from '@/lib/money'
+import { summarizeMonth, formatMoney, pctChange, nearestPriorMonth, rateFor } from '@/lib/money'
 import Decimal from 'decimal.js'
 import { Icon } from '@/components/Icon'
 import { MonthPicker } from '@/components/MonthPicker'
@@ -186,6 +186,34 @@ export default function EntryPage() {
     })
   }, [allActiveSubAccounts, accounts])
 
+  const orderedVisibleSubIds = useMemo(
+    () =>
+      groupedByAccount.flatMap(([accountId, { subs }]) =>
+        collapsedAccounts.has(accountId) ? [] : subs.map((s) => s.id),
+      ),
+    [groupedByAccount, collapsedAccounts],
+  )
+
+  function handleInputKeyDown(e: React.KeyboardEvent<HTMLInputElement>, subId: string) {
+    if (e.key !== 'Enter') return
+    e.preventDefault()
+    const idx = orderedVisibleSubIds.indexOf(subId)
+    if (idx === -1) return
+    const nextId = orderedVisibleSubIds[idx + 1]
+    if (nextId) {
+      const nextEl = document.getElementById(`entry-input-${nextId}`) as HTMLInputElement | null
+      if (nextEl) {
+        nextEl.focus()
+        nextEl.select()
+        if (typeof nextEl.scrollIntoView === 'function') {
+          nextEl.scrollIntoView({ behavior: 'smooth', block: 'center' })
+        }
+      }
+    } else {
+      e.currentTarget.blur()
+    }
+  }
+
   /** 每个子账户本月之前最近的一条快照（key = sub_account_id；旧主账户数据为 account_id）。
    *  不能按主账户聚合——否则新子账户会错误地继承同账户下其他子账户的历史余额。 */
   const latestBySub = useMemo(() => {
@@ -200,38 +228,31 @@ export default function EntryPage() {
   }, [snapshots, month])
 
   const currentSummary = useMemo(() => {
-    const draftSnaps = [...snapshots]
-    const monthSnapIds = new Set(
-      snapshots.filter((s) => s.month === month).map((s) => s.account_id),
-    )
+    if (!hasLoadedSnapshotsRef.current) {
+      return summarizeMonth(accounts, snapshots, rates, month, base, subAccounts)
+    }
+    const activeSubIds = new Set(allActiveSubAccounts.map((a) => a.id))
+    const draftSnaps = snapshots.filter((s) => {
+      if (s.month !== month) return true
+      const key = s.sub_account_id ?? s.account_id
+      return !activeSubIds.has(key)
+    })
     for (const acc of allActiveSubAccounts) {
-      const draft = balances[acc.id]?.trim() ?? ''
-      if (!monthSnapIds.has(acc.id) && draft !== '' && isValidNumber(stripCommas(draft))) {
+      const draft = stripCommas(balances[acc.id]?.trim() ?? '')
+      if (draft !== '' && isValidNumber(draft)) {
         draftSnaps.push({
           id: `__draft_${acc.id}`,
           account_id: acc.account_id,
           sub_account_id: acc.id,
           month,
-          balance: stripCommas(draft),
+          balance: draft,
           currency: acc.currency,
           created_at: '',
           updated_at: '',
         })
       }
     }
-    return summarizeMonth(
-      accounts,
-      draftSnaps.map((s) => {
-        if (s.month !== month) return s
-        const draft = balances[s.account_id]
-        const cleanDraft = draft ? stripCommas(draft.trim()) : ''
-        return { ...s, balance: cleanDraft !== '' && isValidNumber(cleanDraft) ? cleanDraft : s.balance }
-      }),
-      rates,
-      month,
-      base,
-      subAccounts,
-    )
+    return summarizeMonth(accounts, draftSnaps, rates, month, base, subAccounts)
   }, [accounts, subAccounts, snapshots, balances, rates, month, base, allActiveSubAccounts])
   const priorMonth = nearestPriorMonth(snapshots, month)
   const prevSummary = useMemo(
@@ -584,14 +605,17 @@ export default function EntryPage() {
           const collapsed = collapsedAccounts.has(accountId)
           const filledInAccount = subs.filter((a) => balances[a.id] !== undefined && balances[a.id] !== '').length
           const totalBal = subs.reduce((sum, s) => {
-            const val = balances[s.id] ? stripCommas(balances[s.id]) : '0'
-            const n = parseFloat(val)
-            if (isNaN(n)) return sum
-            return sum + (s.type === 'liability' ? -Math.abs(n) : n)
-          }, 0)
+            const val = stripCommas(balances[s.id]?.trim() ?? '')
+            if (!val || !isValidNumber(val)) return sum
+            const rate = rateFor(rates, s.currency, month, base)
+            if (!rate) return sum
+            const converted = new Decimal(val).mul(rate)
+            return s.type === 'liability' ? sum.sub(converted.abs()) : sum.add(converted)
+          }, new Decimal(0))
           return (
             <div key={accountId}>
               <button
+                tabIndex={-1}
                 onClick={() => {
                   const next = new Set(collapsedAccounts)
                   if (collapsed) next.delete(accountId); else next.add(accountId)
@@ -600,14 +624,14 @@ export default function EntryPage() {
                 className="text-xs font-medium text-slate-500 mb-2 px-1 flex items-center gap-2 w-full text-left hover:text-slate-700 dark:hover:text-slate-300 transition-colors"
               >
                 <div
-                  className="w-6 h-6 rounded-lg flex items-center justify-center text-white shrink-0"
+                  className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 ${isNoColor(account?.color) ? 'text-slate-700 dark:text-slate-200' : 'text-white'}`}
                   style={{ backgroundColor: account?.color ?? '#64748b' }}
                 >
                   <Icon name={account?.icon ?? 'wallet'} size={14} />
                 </div>
                 <span className="text-sm font-medium text-slate-700 dark:text-slate-200">{account?.name ?? accountId}</span>
                 <span className="ml-auto text-[11px] tabular-nums text-slate-400">
-                  {totalBal !== 0 ? formatMoney(totalBal, base, hide) : ''}
+                  {!totalBal.isZero() ? formatMoney(totalBal, base, hide) : ''}
                 </span>
                 <span className={`text-[10px] font-medium ${filledInAccount === subs.length ? 'text-green-500' : filledInAccount > 0 ? 'text-brand-500' : 'text-slate-400'}`}>
                   {filledInAccount === subs.length ? '✓ ' : ''}{filledInAccount}/{subs.length}
@@ -637,8 +661,8 @@ export default function EntryPage() {
                     const canFillLatest = !!baselineSnap && !filled
                     return (
                       <div key={sub.id} className={`p-3.5 flex items-center gap-3 transition-colors ${filled ? 'bg-brand-50/40 dark:bg-brand-950/20' : 'opacity-60'}`}>
-                        <div className={`w-9 h-9 rounded-xl flex items-center justify-center text-white shrink-0 transition-opacity ${filled ? '' : 'opacity-50'}`} style={{ backgroundColor: subAccountColor(sub, account?.color) }}>
-                          <Icon name={subAccountIcon(sub)} size={18} />
+                        <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 transition-opacity ${isNoColor(subAccountColor(sub, account?.color)) ? 'text-slate-700 dark:text-slate-200' : 'text-white'} ${filled ? '' : 'opacity-50'}`} style={{ backgroundColor: subAccountColor(sub, account?.color) }}>
+                          <Icon name={subAccountIcon(sub, account?.icon)} size={18} />
                         </div>
                         <div className="flex-1 min-w-0">
                           <div className={`text-sm truncate flex items-center gap-1.5 ${filled ? 'font-medium' : 'font-normal text-slate-500 dark:text-slate-400'}`}>
@@ -648,6 +672,7 @@ export default function EntryPage() {
                                 const r = rates.find((x) => x.currency === sub.currency && x.month === month)
                                 return (
                                   <button
+                                    tabIndex={-1}
                                     onClick={() => openRate(sub.currency)}
                                     className={`text-[10px] px-1.5 py-0.5 rounded ${r ? 'bg-slate-100 dark:bg-slate-800 text-slate-500' : 'bg-amber-100 dark:bg-amber-900 text-amber-600'} text-[10px]`}
                                     title={r
@@ -675,6 +700,7 @@ export default function EntryPage() {
                           {canFillLatest && (
                             <button
                               type="button"
+                              tabIndex={-1}
                               onClick={() => fillOneLatest(sub.id)}
                               title={t("entry.fill_latest")}
                               className="shrink-0 text-[10px] px-1.5 py-1 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-500 hover:bg-slate-200 dark:hover:bg-slate-700"
@@ -687,8 +713,10 @@ export default function EntryPage() {
                               id={`entry-input-${sub.id}`}
                               type="text"
                               inputMode="decimal"
+                              enterKeyHint={orderedVisibleSubIds[orderedVisibleSubIds.length - 1] === sub.id ? 'done' : 'next'}
                               value={displayVal}
                               onFocus={() => setFocusedInput(sub.id)}
+                              onKeyDown={(e) => handleInputKeyDown(e, sub.id)}
                               onBlur={() => {
                                 setFocusedInput(null)
                                 // 失焦时格式化

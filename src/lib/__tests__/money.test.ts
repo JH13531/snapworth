@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { summarizeMonth, rateFor, pctChange, formatMoney, snapCurrency, nearestPriorMonth, latestSnapshotByAccount, summarizeAccountMonth, buildSnapshotMap, summarizeMonthByCategory, summarizeMonthByCategoryAndAccount, accountNetChanges, summarizeMonthByCurrency } from '../money'
+import { summarizeMonth, rateFor, pctChange, formatMoney, snapCurrency, nearestPriorMonth, latestSnapshotByAccount, summarizeAccountMonth, buildSnapshotMap, summarizeMonthByCategory, summarizeMonthByCategoryAndAccount, accountNetChanges, summarizeMonthByCurrency, decomposeNetChanges } from '../money'
 import type { Account, Snapshot, ExchangeRate, SubAccount } from '@/types'
 import Decimal from 'decimal.js'
 
@@ -392,5 +392,75 @@ describe('summarizeMonthByCurrency', () => {
     expect(usd.holdings[0].balance.toNumber()).toBe(100)
     expect(usd.holdings[0].value.toNumber()).toBe(715)
     expect(usd.holdings[0].category).toBe('investment')
+  })
+})
+
+describe('decomposeNetChanges 多币种余额与汇率拆分', () => {
+  const subs: SubAccount[] = [
+    { id: 's1', account_id: 'a1', name: '活期', type: 'asset', category: 'cash', currency: 'CNY', include_in_networth: true, archived: false, sort_order: 0, created_at: '', updated_at: '' },
+    { id: 's2', account_id: 'a2', name: '美股', type: 'asset', category: 'investment', currency: 'USD', include_in_networth: true, archived: false, sort_order: 0, created_at: '', updated_at: '' },
+    { id: 's3', account_id: 'a3', name: '美元卡', type: 'liability', category: 'credit_card', currency: 'USD', include_in_networth: true, archived: false, sort_order: 0, created_at: '', updated_at: '' },
+  ]
+  const accounts = [
+    makeAccount({ id: 'a1', category: 'cash', currency: 'CNY' }),
+    makeAccount({ id: 'a2', category: 'investment', currency: 'USD' }),
+    makeAccount({ id: 'a3', type: 'liability', category: 'credit_card', currency: 'USD' }),
+  ]
+  const rates: ExchangeRate[] = [
+    { month: '2026-08', currency: 'USD', rate_to_base: '7', created_at: '', updated_at: '' },
+    { month: '2026-09', currency: 'USD', rate_to_base: '7.2', created_at: '', updated_at: '' },
+  ]
+
+  it('纯汇率变动：原币余额不变，变动全部归入汇率波动', () => {
+    const snaps = [
+      makeSnap({ id: '1', account_id: 'a2', sub_account_id: 's2', month: '2026-08', balance: '100', currency: 'USD' }),
+      makeSnap({ id: '2', account_id: 'a2', sub_account_id: 's2', month: '2026-09', balance: '100', currency: 'USD' }),
+    ]
+    const res = decomposeNetChanges(accounts, subs, snaps, rates, '2026-09', '2026-08', 'CNY')
+    expect(res.hasFxImpact).toBe(true)
+    expect(res.total.toNumber()).toBeCloseTo(20)
+    expect(res.totalBalanceDelta.toNumber()).toBeCloseTo(0)
+    expect(res.totalFxDelta.toNumber()).toBeCloseTo(20)
+    expect(res.rows[0].balanceDelta.toNumber()).toBeCloseTo(0)
+    expect(res.rows[0].fxDelta.toNumber()).toBeCloseTo(20)
+  })
+
+  it('余额与汇率同时变化（含资产与负债），满足 balanceDelta + fxDelta === delta', () => {
+    const snaps = [
+      // a2 资产: 100 USD * 7 = 700 -> 150 USD * 7.2 = 1080 (delta +380; fx = 100*0.2 = +20; balance = 50*7.2 = +360)
+      makeSnap({ id: '1', account_id: 'a2', sub_account_id: 's2', month: '2026-08', balance: '100', currency: 'USD' }),
+      makeSnap({ id: '2', account_id: 'a2', sub_account_id: 's2', month: '2026-09', balance: '150', currency: 'USD' }),
+      // a3 负债: 100 USD * 7 = -700 -> 50 USD * 7.2 = -360 (delta +340; fx = -100*0.2 = -20; balance = -(-50)*7.2 = +360)
+      makeSnap({ id: '3', account_id: 'a3', sub_account_id: 's3', month: '2026-08', balance: '100', currency: 'USD' }),
+      makeSnap({ id: '4', account_id: 'a3', sub_account_id: 's3', month: '2026-09', balance: '50', currency: 'USD' }),
+    ]
+    const res = decomposeNetChanges(accounts, subs, snaps, rates, '2026-09', '2026-08', 'CNY')
+    const inv = res.rows.find((r) => r.category === 'investment')!
+    const cc = res.rows.find((r) => r.category === 'credit_card')!
+
+    expect(inv.delta.toNumber()).toBeCloseTo(380)
+    expect(inv.fxDelta.toNumber()).toBeCloseTo(20)
+    expect(inv.balanceDelta.toNumber()).toBeCloseTo(360)
+
+    expect(cc.delta.toNumber()).toBeCloseTo(340)
+    expect(cc.fxDelta.toNumber()).toBeCloseTo(-20)
+    expect(cc.balanceDelta.toNumber()).toBeCloseTo(360)
+
+    expect(res.total.toNumber()).toBeCloseTo(720)
+    expect(res.totalBalanceDelta.add(res.totalFxDelta).toNumber()).toBeCloseTo(res.total.toNumber())
+  })
+
+  it('新开或清零外币账户：fxDelta 为 0，变动全部归入 balanceDelta', () => {
+    const snaps = [
+      // a2 新开：期初无，期末 100 USD * 7.2 = +720
+      makeSnap({ id: '1', account_id: 'a2', sub_account_id: 's2', month: '2026-09', balance: '100', currency: 'USD' }),
+      // a3 清零：期初 50 USD * 7 = -350，期末 0
+      makeSnap({ id: '2', account_id: 'a3', sub_account_id: 's3', month: '2026-08', balance: '50', currency: 'USD' }),
+      makeSnap({ id: '3', account_id: 'a3', sub_account_id: 's3', month: '2026-09', balance: '0', currency: 'USD' }),
+    ]
+    const res = decomposeNetChanges(accounts, subs, snaps, rates, '2026-09', '2026-08', 'CNY')
+    expect(res.hasFxImpact).toBe(false)
+    expect(res.totalFxDelta.toNumber()).toBe(0)
+    expect(res.totalBalanceDelta.toNumber()).toBeCloseTo(1070)
   })
 })

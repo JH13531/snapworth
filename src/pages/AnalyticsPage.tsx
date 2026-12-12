@@ -1,9 +1,9 @@
 import { useMemo, useState, useRef } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useSearchParams, useNavigate } from 'react-router-dom'
 import { ChevronLeft, ChevronRight, ChevronDown } from 'lucide-react'
-import { useAccounts, useSubAccountsWithReady, useExchangeRates, useMonthlyReviews, useSnapshots } from '@/hooks/useData'
+import { useAccounts, useSubAccountsWithReady, useExchangeRates, useSnapshots } from '@/hooks/useData'
 import { useSettingsStore } from '@/store/settings'
-import { summarizeMonth, accountNetChanges, formatMoney, allMonths, assessDebtHealth, summarizeMonthByCategory, pctChange } from '@/lib/money'
+import { summarizeMonth, formatMoney, allMonths, summarizeMonthByCategory, pctChange, nearestPriorMonth } from '@/lib/money'
 import { categoryLabel } from '@/types'
 import { currentMonth, prevMonth, nextMonth, formatMonth, addMonths } from '@/lib/date'
 import CompositionChart from '@/components/CompositionChart'
@@ -12,9 +12,9 @@ import { currencyDef, currencyName } from '@/lib/currency'
 import CategoryTrendChart from '@/components/CategoryTrendChart'
 import { FilterDropdown } from '@/components/FilterDropdown'
 import BalanceFlowChart from '@/components/BalanceFlowChart'
-import DivergingBar from '@/components/DivergingBar'
-import { Icon } from '@/components/Icon'
+import NetChangeBarChart from '@/components/NetChangeBarChart'
 import { MonthPicker } from '@/components/MonthPicker'
+import ComparePage from '@/pages/ComparePage'
 import { useSwipeGesture } from '@/hooks/useSwipeGesture'
 import { useTranslation } from '@/lib/i18n'
 import Decimal from 'decimal.js'
@@ -23,10 +23,8 @@ export default function AnalyticsPage() {
   const accounts = useAccounts()
   const { subAccounts } = useSubAccountsWithReady()
   const rates = useExchangeRates()
-  const reviews = useMonthlyReviews()
   const allSnapshots = useSnapshots()
   const { settings } = useSettingsStore()
-  const navigate = useNavigate()
   const base = settings?.base_currency ?? 'CNY'
   const hide = settings?.privacy_mode ?? false
   const invert = settings?.invert_change_color ?? false
@@ -38,11 +36,14 @@ export default function AnalyticsPage() {
   const [groupBy, setGroupBy] = useState<'category' | 'currency'>('category')
   // 切换资产/负债时重置筛选，否则筛选项可能不属于当前类型
   const switchTab = (t2: 'asset' | 'liability') => { setTab(t2); setFilterCat(''); setFilterAccount(''); setFilterCurrency('') }
-  const [changePage, setChangePage] = useState(0)
-  const [changePageSize, setChangePageSize] = useState(5)
-  const [changeTab, setChangeTab] = useState<'up' | 'down'>('up')
   const [selectedMonth, setSelectedMonth] = useState(currentMonth())
   const [showMonthPicker, setShowMonthPicker] = useState(false)
+  const [barRange, setBarRange] = useState<number | 'year' | undefined>(12)
+  const navigate = useNavigate()
+  const [searchParams, setSearchParams] = useSearchParams()
+  const activeView = searchParams.get('tab') === 'compare' ? 'compare' : 'structure'
+  const switchView = (v: 'structure' | 'compare') =>
+    setSearchParams(v === 'compare' ? { tab: 'compare' } : {}, { replace: true })
   const { t } = useTranslation()
 
   // 趋势图要画完整历史。此前按「选中月 / 上月 / 12 个月前 / 年初」裁剪快照，
@@ -87,29 +88,38 @@ export default function AnalyticsPage() {
 
   const current = useMemo(() => summarizeMonth(accounts, snapshots, rates, selectedMonth, base, subAccounts), [accounts, snapshots, rates, selectedMonth, base])
 
-  // KPI 计算：环比（上月）、同比（12 个月前）、本月最佳分类（对净值的净贡献）
-  const prevM = prevMonth(selectedMonth)
+  // KPI 计算：同比（12 个月前）、本月最佳分类（对比最近上一个有效月）
+  const priorMonthKey = useMemo(() => nearestPriorMonth(snapshots, selectedMonth), [snapshots, selectedMonth])
   const yoyM = addMonths(selectedMonth, -12)
   const monthSet = useMemo(() => new Set(allMonths(snapshots)), [snapshots])
-  const hasPrev = monthSet.has(prevM)
   const hasYoy = monthSet.has(yoyM)
+  const priorLabel = priorMonthKey === prevMonth(selectedMonth)
+    ? t('analytics.kpi_mom_short')
+    : priorMonthKey
+      ? t('dashboard.compare_with', { month: priorMonthKey.slice(5) })
+      : t('analytics.kpi_mom_short')
   // 稳定的最早数据月份：取自全库快照，而非随选中月移动的窗口，
   // 避免 goPrev 的下界随窗口自我锁死（例如起始月无数据时回退一步即被永久锁住）。
   const firstDataMonth = useMemo(() => allMonths(allSnapshots)[0], [allSnapshots])
 
-  const prevSum = useMemo(() => summarizeMonth(accounts, snapshots, rates, prevM, base, subAccounts), [accounts, snapshots, rates, prevM, base, subAccounts])
   const yoySum = useMemo(() => summarizeMonth(accounts, snapshots, rates, yoyM, base, subAccounts), [accounts, snapshots, rates, yoyM, base, subAccounts])
 
-  const momChange = current.networth.sub(prevSum.networth)
   const yoyChange = current.networth.sub(yoySum.networth)
-  const momPct = pctChange(current.networth, prevSum.networth)
   const yoyPct = pctChange(current.networth, yoySum.networth)
 
+  // 环比：与自然上一个月直接对比（「最近一个有效月」那是最佳分类的口径，两者不要混用）
+  const momM = prevMonth(selectedMonth)
+  const hasMom = monthSet.has(momM)
+  const momSum = useMemo(() => summarizeMonth(accounts, snapshots, rates, momM, base, subAccounts), [accounts, snapshots, rates, momM, base, subAccounts])
+  const momChange = current.networth.sub(momSum.networth)
+  const momPct = pctChange(current.networth, momSum.networth)
+
   const bestCategory = useMemo(() => {
+    if (!priorMonthKey) return null
     const curA = summarizeMonthByCategory(accounts, snapshots, rates, selectedMonth, base, 'asset', subAccounts)
-    const prevA = summarizeMonthByCategory(accounts, snapshots, rates, prevM, base, 'asset', subAccounts)
+    const prevA = summarizeMonthByCategory(accounts, snapshots, rates, priorMonthKey, base, 'asset', subAccounts)
     const curL = summarizeMonthByCategory(accounts, snapshots, rates, selectedMonth, base, 'liability', subAccounts)
-    const prevL = summarizeMonthByCategory(accounts, snapshots, rates, prevM, base, 'liability', subAccounts)
+    const prevL = summarizeMonthByCategory(accounts, snapshots, rates, priorMonthKey, base, 'liability', subAccounts)
     const cats = new Set<string>([...curA.keys(), ...prevA.keys(), ...curL.keys(), ...prevL.keys()])
     const ZERO = new Decimal(0)
     let best: { key: string; net: Decimal } | null = null
@@ -120,7 +130,7 @@ export default function AnalyticsPage() {
       if (net.gt(0) && (!best || net.gt(best.net))) best = { key: c, net }
     }
     return best
-  }, [accounts, snapshots, rates, selectedMonth, prevM, base, subAccounts])
+  }, [accounts, snapshots, rates, selectedMonth, priorMonthKey, base, subAccounts])
 
   // 页面级焦点筛选选项：分类（按当前 type 汇总排序）与账户（当前 type 且有数据）
   const focusCatOptions = useMemo(() => {
@@ -158,64 +168,7 @@ export default function AnalyticsPage() {
 
   // 按子账户聚合各账户当月/上月余额（不能直接按主账户键查快照：
   // 多子账户时该键会被覆盖成「最后一个子账户」的余额，导致变动额失真）
-  const topChanges = useMemo(() => {
-    // 算法收在 money.accountNetChanges：与「净增额去向」共用同一套分类-账户两级汇总，
-    // 因此各账户贡献之和恒等于净资产变化，可加总核对。
-    // filterCat 传入时只统计该分类下的子账户 —— 排行榜因此跟随上方的分类筛选。
-    const deltas = accountNetChanges(
-      accounts, subAccounts, filteredSnapshots, rates, selectedMonth, prevM, base, filterCat || undefined,
-    )
-    const rows: { account: typeof accounts[number]; diff: Decimal }[] = []
-    for (const a of accounts) {
-      if (a.archived || !a.include_in_networth) continue
-      const diff = deltas.get(a.id)
-      if (!diff || diff.isZero()) continue
-      rows.push({ account: a, diff })
-    }
-    return rows.sort((a, b) => b.diff.abs().minus(a.diff.abs()).toNumber())
-  }, [accounts, subAccounts, filteredSnapshots, rates, selectedMonth, prevM, base, filterCat])
-
-  /** 涨/跌两个页签共用一个刻度，否则切换页签后条长不可比 */
-  const maxAbsDiff = useMemo(
-    () => topChanges.reduce((m, r) => Math.max(m, r.diff.abs().toNumber()), 0),
-    [topChanges],
-  )
-
-  /** 合计行：与顶部 KPI 的环比对齐（未筛选时应当相等） */
-  const totals = useMemo(() => {
-    let upCount = 0
-    let downCount = 0
-    let upSum = new Decimal(0)
-    let downSum = new Decimal(0)
-    for (const { diff } of topChanges) {
-      if (diff.gt(0)) { upCount++; upSum = upSum.add(diff) }
-      else { downCount++; downSum = downSum.add(diff) }
-    }
-    return { upCount, downCount, upSum, downSum, net: upSum.add(downSum) }
-  }, [topChanges])
-
-  const filteredChanges = useMemo(() => {
-    const filtered = topChanges.filter((x) => (changeTab === 'up' ? x.diff.gt(0) : x.diff.lt(0)))
-    return filtered.sort((a, b) => (changeTab === 'up'
-      ? b.diff.minus(a.diff).toNumber()
-      : a.diff.minus(b.diff).toNumber()))
-  }, [topChanges, changeTab])
-
-  const totalChangePages = Math.max(1, Math.ceil(filteredChanges.length / changePageSize))
-  const safeChangePage = Math.min(changePage, totalChangePages - 1)
-  const paginatedChanges = filteredChanges.slice(safeChangePage * changePageSize, (safeChangePage + 1) * changePageSize)
-
-  const debtRatio = current.assets.isZero() ? new Decimal(0) : current.liabilities.div(current.assets).mul(100)
-  const warn = settings?.health_threshold_warn ?? 50
-  const danger = settings?.health_threshold_danger ?? 70
-
   const positive = (v: Decimal) => v.gte(0)
-  /** 分叉条颜色与涨跌同一套语义（涨红跌绿，invert 时反转） */
-  const barColor = (v: Decimal) => {
-    const up = v.gte(0)
-    const warm = invert ? !up : up
-    return warm ? '#ef4444' : '#10b981'
-  }
   const changeColorClass = (v: Decimal) => {
     const up = positive(v)
     if (v.isZero()) return 'text-slate-400'
@@ -223,9 +176,6 @@ export default function AnalyticsPage() {
       ? (up ? 'text-green-500' : 'text-red-500')
       : (up ? 'text-red-500' : 'text-green-500')
   }
-
-  // 当前选中月份的复盘「本月总结」
-  const currentReview = reviews.find((r) => r.month === selectedMonth)
 
   function goPrev() {
     const pm = prevMonth(selectedMonth)
@@ -246,37 +196,70 @@ export default function AnalyticsPage() {
   return (
     <div ref={swipeRef} className="px-4 lg:px-8 pt-4 pb-4">
       <div className="flex items-center justify-between mb-4">
-        <h1 className="text-2xl font-bold">{t('analytics.title')}</h1>
-        <div className="flex items-center gap-1">
-          <button onClick={goPrev} className="btn-ghost p-1.5"><ChevronLeft size={18} /></button>
-          <button
-            onClick={() => setShowMonthPicker(true)}
-            className="flex items-center gap-1 px-1.5 py-1.5 rounded-xl hover:bg-slate-200/60 dark:hover:bg-slate-800/60 transition-colors group"
-          >
-            <span className="text-sm font-medium min-w-[4.5em] text-center">{formatMonth(selectedMonth)}</span>
-            <ChevronDown size={14} className="text-slate-400 group-hover:text-brand-500 transition-colors" />
-          </button>
-          <button onClick={goNext} disabled={selectedMonth >= currentMonth()} className="btn-ghost p-1.5 disabled:opacity-30"><ChevronRight size={18} /></button>
+        <div className="flex items-baseline gap-3">
+          <h1 className="text-2xl font-bold">{t('analytics.title')}</h1>
+          {activeView === 'structure' && (
+            <Link
+              to={`/review/${selectedMonth}`}
+              className="text-xs text-brand-600 dark:text-brand-400 hover:underline font-medium"
+            >
+              {t('analytics.view_review')} →
+            </Link>
+          )}
         </div>
+        {activeView === 'structure' && (
+          <div className="flex items-center gap-1">
+            <button onClick={goPrev} className="btn-ghost p-1.5"><ChevronLeft size={18} /></button>
+            <button
+              onClick={() => setShowMonthPicker(true)}
+              className="flex items-center gap-1 px-1.5 py-1.5 rounded-xl hover:bg-slate-200/60 dark:hover:bg-slate-800/60 transition-colors group"
+            >
+              <span className="text-sm font-medium min-w-[4.5em] text-center">{formatMonth(selectedMonth)}</span>
+              <ChevronDown size={14} className="text-slate-400 group-hover:text-brand-500 transition-colors" />
+            </button>
+            <button onClick={goNext} disabled={selectedMonth >= currentMonth()} className="btn-ghost p-1.5 disabled:opacity-30"><ChevronRight size={18} /></button>
+          </div>
+        )}
       </div>
 
-      {/* KPI 条：净资产 / 环比 / 同比 / 本月最佳分类 */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-4">
-        <div className="card p-4">
-          <div className="text-xs text-slate-500">{t('analytics.kpi_net_worth')}</div>
-          <div className="text-xl font-bold mt-1 tabular-nums">{formatMoney(current.networth, base, hide)}</div>
-          <div className={`text-xs mt-1 tabular-nums ${changeColorClass(momChange)}`}>
-            {hasPrev ? `${momChange.gte(0) ? '+' : ''}${formatMoney(momChange, base, hide)}` : '—'}
-            <span className="text-slate-400 ml-1">{t('analytics.kpi_mom_short')}</span>
-          </div>
-        </div>
+      {/* 二级分段切换：结构与趋势 / 两月对比 */}
+      <div className="flex items-center rounded-xl bg-slate-100 dark:bg-slate-800 p-1 mb-4">
+        <button
+          onClick={() => switchView('structure')}
+          className={`flex-1 py-1.5 rounded-lg text-sm font-medium transition-colors ${
+            activeView === 'structure'
+              ? 'bg-white dark:bg-slate-700 text-slate-800 dark:text-slate-100 shadow-sm'
+              : 'text-slate-500 hover:text-slate-700 dark:hover:text-slate-300'
+          }`}
+        >
+          {t('analytics.tab_structure')}
+        </button>
+        <button
+          onClick={() => switchView('compare')}
+          className={`flex-1 py-1.5 rounded-lg text-sm font-medium transition-colors ${
+            activeView === 'compare'
+              ? 'bg-white dark:bg-slate-700 text-slate-800 dark:text-slate-100 shadow-sm'
+              : 'text-slate-500 hover:text-slate-700 dark:hover:text-slate-300'
+          }`}
+        >
+          {t('analytics.tab_compare')}
+        </button>
+      </div>
+
+      {activeView === 'compare' ? (
+        <ComparePage embedded />
+      ) : (
+        <>
+
+      {/* KPI 条：环比 / 同比 / 本月最佳分类 */}
+      <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 mb-4">
         <div className="card p-4">
           <div className="text-xs text-slate-500">{t('analytics.kpi_mom')}</div>
           <div className={`text-xl font-bold mt-1 tabular-nums ${changeColorClass(momChange)}`}>
-            {hasPrev && momPct ? `${momPct.gte(0) ? '+' : ''}${momPct.toFixed(1)}%` : '—'}
+            {hasMom && momPct ? `${momPct.gte(0) ? '+' : ''}${momPct.toFixed(1)}%` : '—'}
           </div>
           <div className="text-xs text-slate-400 mt-1 tabular-nums">
-            {hasPrev ? `${momChange.gte(0) ? '+' : ''}${formatMoney(momChange, base, hide)}` : t('analytics.kpi_no_data')}
+            {hasMom ? `${momChange.gte(0) ? '+' : ''}${formatMoney(momChange, base, hide)}` : t('analytics.kpi_no_data')}
           </div>
         </div>
         <div className="card p-4">
@@ -288,59 +271,60 @@ export default function AnalyticsPage() {
             {hasYoy ? `${yoyChange.gte(0) ? '+' : ''}${formatMoney(yoyChange, base, hide)}` : t('analytics.kpi_no_data')}
           </div>
         </div>
-        <div className="card p-4">
+        <div className="card p-4 col-span-2 lg:col-span-1">
           <div className="text-xs text-slate-500">{t('analytics.kpi_best_category')}</div>
           <div className="text-xl font-bold mt-1 truncate">
             {bestCategory ? categoryLabel(bestCategory.key) : t('analytics.kpi_best_none')}
           </div>
           <div className={`text-xs mt-1 tabular-nums ${changeColorClass(bestCategory ? bestCategory.net : new Decimal(0))}`}>
-            {bestCategory ? `${bestCategory.net.gte(0) ? '+' : ''}${formatMoney(bestCategory.net, base, hide)}` : ''}
+            {bestCategory ? (
+              <>
+                {bestCategory.net.gte(0) ? '+' : ''}{formatMoney(bestCategory.net, base, hide)}
+                <span className="text-slate-400 ml-1">{priorLabel}</span>
+              </>
+            ) : ''}
           </div>
         </div>
       </div>
 
-      {/* 资产负债率 + 本月总结（桌面端并排） */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-4">
-      <div className="card p-4">
-        <div className="text-xs text-slate-500">{t('analytics.debt_ratio')}</div>
-        {/* 比率不是金额，隐私模式下保持可见 */}
-        <div className="text-2xl font-bold mt-1 tabular-nums">{debtRatio.toFixed(1)}%</div>
-        <div className="group relative">
-          {(() => {
-            const h = assessDebtHealth(debtRatio, warn, danger)
-            return <div className={`text-xs mt-1 cursor-help ${h.color}`}>{h.label}</div>
-          })()}
-          <div className="absolute top-full left-0 mt-2 w-52 p-3 rounded-lg bg-slate-800 dark:bg-slate-700 text-white text-xs leading-relaxed opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none z-10 shadow-lg">
-            <div className="font-semibold mb-1.5">{t('health.criteria_title')}</div>
-            <div>· <span className="text-green-400">{t('health.criteria_healthy')}</span>：{t('health.debt_ratio')} {'<'} {warn}%</div>
-            <div>· <span className="text-yellow-400">{t('health.criteria_warning')}</span>：{warn}% ~ {danger}%</div>
-            <div>· <span className="text-red-400">{t('health.criteria_danger')}</span>：{'≥'} {danger}%</div>
+      {/* 月度净变动柱状图：看每月攒钱/回撤节奏，点击柱子跳当月复盘 */}
+      <div className="card p-4 mb-4">
+        <div className="flex items-center justify-between gap-2 mb-2 flex-wrap">
+          <div className="flex items-baseline gap-2">
+            <h2 className="font-semibold text-sm">{t('net_change_bar.title')}</h2>
+            <span className="text-[10px] text-slate-400">{t('net_change_bar.click_hint')}</span>
+          </div>
+          <div className="flex gap-1 text-xs">
+            {[
+              { l: t('dashboard.last_12_months'), v: 12 as const },
+              { l: t('dashboard.this_year'), v: 'year' as const },
+              { l: t('dashboard.all_time'), v: undefined },
+            ].map((r) => (
+              <button
+                key={r.l}
+                onClick={() => setBarRange(r.v)}
+                className={`px-2 py-0.5 rounded-lg ${
+                  barRange === r.v
+                    ? 'bg-brand-100 dark:bg-brand-900 text-brand-600'
+                    : 'text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                {r.l}
+              </button>
+            ))}
           </div>
         </div>
-      </div>
-
-      {/* 本月总结：当前选中月份的复盘笔记，点击可跳转复盘页查看/编辑 */}
-      <div className="card p-4 flex flex-col">
-        <div className="flex items-center justify-between">
-          <div className="text-xs text-slate-500">{t('review.monthly_note')}</div>
-          <button
-            onClick={() => navigate(`/review/${selectedMonth}`)}
-            className="text-xs text-brand-600 hover:text-brand-700 dark:text-brand-400 shrink-0"
-          >
-            {currentReview?.note ? t('analytics.summary_view') : t('analytics.summary_write')}
-          </button>
-        </div>
-        {currentReview?.note ? (
-          <p className="text-sm mt-2 leading-relaxed whitespace-pre-wrap break-words text-slate-700 dark:text-slate-200 line-clamp-6">{currentReview.note}</p>
-        ) : (
-          <button
-            onClick={() => navigate(`/review/${selectedMonth}`)}
-            className="text-sm mt-2 text-slate-400 hover:text-brand-600 dark:hover:text-brand-400 text-left transition-colors"
-          >
-            {t('analytics.summary_empty')}
-          </button>
-        )}
-      </div>
+        <NetChangeBarChart
+          accounts={accounts}
+          subAccounts={subAccounts}
+          snapshots={snapshots}
+          rates={rates}
+          base={base}
+          hide={hide}
+          invertColor={invert}
+          range={barRange}
+          onMonthClick={(m) => navigate(`/review/${m}`)}
+        />
       </div>
 
       {/* 三筛选：分类 / 账户 / 币种。四个图共同跟随，避免「这个筛了那个没筛」 */}
@@ -348,7 +332,7 @@ export default function AnalyticsPage() {
         {/* 始终保留筛选器位置：当前类型（如负债）暂无账户/数据时置灰，避免布局跳动 */}
         <FilterDropdown
           value={filterCat || '__all__'}
-          onChange={(v) => { setFilterCat(v === '__all__' ? '' : v); setFilterAccount(''); setChangePage(0) }}
+          onChange={(v) => { setFilterCat(v === '__all__' ? '' : v); setFilterAccount('') }}
           placeholder={t('category_trend.all_categories')}
           className="flex-1 min-w-0"
           disabled={focusCatOptions.length === 0}
@@ -453,7 +437,7 @@ export default function AnalyticsPage() {
         />
       </div>
 
-      <div className="card p-4 mb-4">
+      <div className="card p-4">
         <h2 className="font-semibold text-sm mb-2">{t('analytics.composition_detail')}</h2>
         <BalanceFlowChart
           accounts={accounts}
@@ -469,128 +453,6 @@ export default function AnalyticsPage() {
         />
       </div>
 
-      <div className="card p-4">
-        <div className="flex items-center justify-between mb-3">
-          <div className="flex items-center gap-2">
-            <h2 className="font-semibold text-sm">{t('analytics.mom_ranking')}</h2>
-            <div className="flex items-center rounded-md bg-slate-100 dark:bg-slate-800 p-0.5">
-              <button
-                onClick={() => { setChangeTab('up'); setChangePage(0) }}
-                className={`px-2 py-0.5 text-xs rounded-md transition-colors ${
-                  changeTab === 'up'
-                    ? 'bg-white dark:bg-slate-700 text-red-500 font-medium shadow-sm'
-                    : 'text-slate-500 hover:text-slate-700 dark:hover:text-slate-300'
-                }`}
-              >
-                {t("analytics.gainers")}
-              </button>
-              <button
-                onClick={() => { setChangeTab('down'); setChangePage(0) }}
-                className={`px-2 py-0.5 text-xs rounded-md transition-colors ${
-                  changeTab === 'down'
-                    ? 'bg-white dark:bg-slate-700 text-green-500 font-medium shadow-sm'
-                    : 'text-slate-500 hover:text-slate-700 dark:hover:text-slate-300'
-                }`}
-              >
-                {t("analytics.losers")}
-              </button>
-            </div>
-          </div>
-          {filteredChanges.length > 0 && (
-            <div className="flex items-center gap-1 text-xs">
-              <span className="text-slate-400 mr-1">{t('analytics.per_page')}</span>
-              {[5, 10].map((size) => (
-                <button
-                  key={size}
-                  onClick={() => { setChangePageSize(size); setChangePage(0) }}
-                  className={`px-2 py-0.5 rounded-md transition-colors ${
-                    changePageSize === size
-                      ? 'bg-brand-600 text-white'
-                      : 'bg-slate-100 dark:bg-slate-800 text-slate-500 hover:bg-slate-200 dark:hover:bg-slate-700'
-                  }`}
-                >
-                  {size}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-        {filteredChanges.length === 0 ? (
-          <div className="text-center text-slate-400 text-sm py-4">{t('analytics.no_change_data')}</div>
-        ) : (
-          <>
-            <div className="space-y-2.5">
-              {paginatedChanges.map(({ account, diff }) => (
-                <Link
-                  key={account.id}
-                  to={`/accounts/${account.id}`}
-                  className="flex items-center gap-3 -mx-2 px-2 py-1.5 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors"
-                >
-                  <div className="w-9 h-9 rounded-xl flex items-center justify-center text-white shrink-0" style={{ backgroundColor: account.color }}>
-                    <Icon name={account.icon} size={18} />
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-baseline justify-between gap-2">
-                      <span className="text-sm truncate">{account.name}</span>
-                      <span className={`text-sm font-medium tabular-nums shrink-0 ${changeColorClass(diff)}`}>
-                        {diff.gte(0) ? '+' : ''}{formatMoney(diff, base, hide)}
-                      </span>
-                    </div>
-                    <DivergingBar
-                      value={diff.toNumber()}
-                      maxAbs={maxAbsDiff}
-                      color={barColor(diff)}
-                      className="mt-1"
-                    />
-                  </div>
-                </Link>
-              ))}
-            </div>
-            {totalChangePages > 1 && (
-              <div className="flex items-center justify-center gap-2 mt-3 pt-3 border-t border-slate-100 dark:border-slate-800">
-                <button
-                  onClick={() => setChangePage((p) => Math.max(0, p - 1))}
-                  disabled={safeChangePage === 0}
-                  className="p-1.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-500 hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-                >
-                  <ChevronLeft size={16} />
-                </button>
-                <span className="text-xs text-slate-500 tabular-nums">
-                  {safeChangePage + 1} / {totalChangePages}
-                </span>
-                <button
-                  onClick={() => setChangePage((p) => Math.min(totalChangePages - 1, p + 1))}
-                  disabled={safeChangePage === totalChangePages - 1}
-                  className="p-1.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-500 hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-                >
-                  <ChevronRight size={16} />
-                </button>
-              </div>
-            )}
-
-            <div className="mt-3 pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-baseline gap-x-2 gap-y-1 text-xs">
-              <span className="text-slate-500">{t('analytics.total_up', { count: totals.upCount })}</span>
-              <span className={`tabular-nums ${changeColorClass(totals.upSum)}`}>
-                {totals.upSum.gt(0) ? '+' : ''}{formatMoney(totals.upSum, base, hide)}
-              </span>
-              <span className="text-slate-300">·</span>
-              <span className="text-slate-500">{t('analytics.total_down', { count: totals.downCount })}</span>
-              <span className={`tabular-nums ${changeColorClass(totals.downSum)}`}>
-                {totals.downSum.gt(0) ? '+' : ''}{formatMoney(totals.downSum, base, hide)}
-              </span>
-              <span className="text-slate-300">·</span>
-              <span className="text-slate-500">{t('analytics.total_net')}</span>
-              <span className={`tabular-nums font-medium ${changeColorClass(totals.net)}`}>
-                {totals.net.gt(0) ? '+' : ''}{formatMoney(totals.net, base, hide)}
-              </span>
-              {filterCat && (
-                <span className="text-slate-400">· {categoryLabel(filterCat)}</span>
-              )}
-            </div>
-          </>
-        )}
-      </div>
-
       {/* 月份选择器（与记账页一致） */}
       {showMonthPicker && (
         <MonthPicker
@@ -598,6 +460,8 @@ export default function AnalyticsPage() {
           onSelect={setSelectedMonth}
           onClose={() => setShowMonthPicker(false)}
         />
+      )}
+        </>
       )}
     </div>
   )

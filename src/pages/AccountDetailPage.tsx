@@ -8,8 +8,8 @@ import { useGoBack } from '@/hooks/useGoBack'
 import { useSettingsStore } from '@/store/settings'
 import { rateFor, formatMoney, buildSnapshotMap } from '@/lib/money'
 import { formatMonth } from '@/lib/date'
-import { subAccountName, subAccountIcon, subAccountColor } from '@/types'
-import { formatCompact } from '@/lib/i18n-locale'
+import { subAccountName, subAccountIcon, subAccountColor, isNoColor, resolveChartColor } from '@/types'
+import { formatCompact, localeTag } from '@/lib/i18n-locale'
 import Decimal from 'decimal.js'
 import { Icon } from '@/components/Icon'
 import { useTranslation } from '@/lib/i18n'
@@ -67,9 +67,9 @@ export default function AccountDetailPage() {
       yAxis: { type: 'value', axisLabel: { color: '#94a3b8', fontSize: 11, formatter: (v: number) => hide ? '****' : (formatCompact(v)) }, splitLine: { lineStyle: { color: 'rgba(148,163,184,0.15)' } } },
       series: [{
         type: 'line', data: values, smooth: true, symbol: 'circle', symbolSize: 5,
-        lineStyle: { width: 2.5, color: account.color },
-        itemStyle: { color: account.color },
-        areaStyle: { opacity: 0.1, color: account.color },
+        lineStyle: { width: 2.5, color: resolveChartColor(account.color) },
+        itemStyle: { color: resolveChartColor(account.color) },
+        areaStyle: { opacity: 0.1, color: resolveChartColor(account.color) },
       }],
     }
   }, [allMonths, snapMap, rates, account, base, hide, activeSubs])
@@ -97,9 +97,9 @@ export default function AccountDetailPage() {
       yAxis: { type: 'value', axisLabel: { color: '#94a3b8', fontSize: 11, formatter: (v: number) => hide ? '****' : (formatCompact(v)) }, splitLine: { lineStyle: { color: 'rgba(148,163,184,0.15)' } } },
       series: [{
         type: 'line', data: values, smooth: true, symbol: 'circle', symbolSize: 5,
-        lineStyle: { width: 2.5, color: isLiability ? '#ef4444' : account.color },
-        itemStyle: { color: isLiability ? '#ef4444' : account.color },
-        areaStyle: { opacity: 0.1, color: isLiability ? '#ef4444' : account.color },
+        lineStyle: { width: 2.5, color: isLiability ? '#ef4444' : resolveChartColor(account.color) },
+        itemStyle: { color: isLiability ? '#ef4444' : resolveChartColor(account.color) },
+        areaStyle: { opacity: 0.1, color: isLiability ? '#ef4444' : resolveChartColor(account.color) },
       }],
     }
   }, [selectedSub, allMonths, snapMap, rates, account, base, hide])
@@ -189,10 +189,10 @@ export default function AccountDetailPage() {
               }`}
             >
               <div
-                className="w-8 h-8 rounded-lg flex items-center justify-center text-white shrink-0"
+                className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${isNoColor(subAccountColor(sub, account.color)) ? 'text-slate-700 dark:text-slate-200' : 'text-white'}`}
                 style={{ backgroundColor: subAccountColor(sub, account.color) }}
               >
-                <Icon name={subAccountIcon(sub)} size={16} />
+                <Icon name={subAccountIcon(sub, account.icon)} size={16} />
               </div>
               <div className="flex-1 min-w-0">
                 <div className="text-sm font-medium truncate">{subAccountName(sub, account?.name)}</div>
@@ -253,7 +253,7 @@ export default function AccountDetailPage() {
                       <div>{formatMonth(m)}</div>
                       {snap?.recorded_at && (
                         <div className="text-[10px] text-slate-400 mt-0.5">
-                          {t("entry.recorded_on")} {new Date(snap.recorded_at).toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' })}
+                          {t("entry.recorded_on")} {new Date(snap.recorded_at).toLocaleDateString(localeTag(), { month: 'numeric', day: 'numeric' })}
                         </div>
                       )}
                     </td>
@@ -261,7 +261,7 @@ export default function AccountDetailPage() {
                       {snap?.balance ? formatMoney(snap.balance, snap.currency ?? selectedSub.currency, hide) : '—'}
                     </td>
                     <td className={`text-right px-4 py-3 tabular-nums ${diffColor}`}>
-                      {diff ? `${diff.gte(0) ? '+' : ''}${diff.toFixed(2)}` : '-'}
+                      {diff ? (hide ? '****' : `${diff.gte(0) ? '+' : ''}${diff.toFixed(2)}`) : '-'}
                     </td>
                   </tr>
                 )

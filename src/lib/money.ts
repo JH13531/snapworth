@@ -1,6 +1,6 @@
 import Decimal from 'decimal.js'
 import { addMonths, monthRange } from '@/lib/date'
-import type { Account, SubAccount, Snapshot, ExchangeRate, AccountType } from '@/types'
+import { CATEGORIES, type Account, type SubAccount, type Snapshot, type ExchangeRate, type AccountType } from '@/types'
 import { tl } from '@/lib/i18n-locale'
 
 /**
@@ -378,6 +378,247 @@ export function summarizeMonthByCategoryAndAccount(
   subAccounts?: SubAccount[],
 ): Map<string, Map<string, Decimal>> {
   return collectByCategoryAccount(accounts, snapshots, rates, month, base, type, subAccounts)
+}
+
+export interface AccountNetChangeMove {
+  id: string
+  from: Decimal
+  to: Decimal
+  delta: Decimal
+  /** 原币余额变动对净资产的贡献（按期末汇率折算） */
+  balanceDelta: Decimal
+  /** 期初持仓受汇率波动的影响 */
+  fxDelta: Decimal
+}
+
+export interface CategoryNetChangeMove {
+  category: string
+  type: AccountType
+  from: Decimal
+  to: Decimal
+  /** 对净资产的贡献：分类资产增减 − 分类负债增减 */
+  delta: Decimal
+  balanceDelta: Decimal
+  fxDelta: Decimal
+  accounts: AccountNetChangeMove[]
+}
+
+export interface NetChangeDecomposition {
+  rows: CategoryNetChangeMove[]
+  fromNet: Decimal
+  toNet: Decimal
+  total: Decimal
+  totalBalanceDelta: Decimal
+  totalFxDelta: Decimal
+  hasFxImpact: boolean
+}
+
+const ZERO = new Decimal(0)
+
+/**
+ * 将两个月份之间的净资产变动按「分类 → 账户」分解，并对外币持仓拆分「余额变动」与「汇率波动」：
+ * - 期初与期末均存在非零余额、同币种且非基准币种时：
+ *   fxDelta = sign * B0 * (R1 - R0)
+ *   balanceDelta = sign * (B1 - B0) * R1
+ * - 其余情况（基准币种、新开/清零账户、币种变化）：
+ *   fxDelta = 0, balanceDelta = delta
+ *
+ * 恒等式：balanceDelta + fxDelta === delta，且各分类/账户之和等于净资产变化。
+ */
+export function decomposeNetChanges(
+  accounts: Account[],
+  subAccounts: SubAccount[],
+  snapshots: Snapshot[],
+  rates: ExchangeRate[],
+  month: string,
+  priorMonth: string,
+  base: string,
+): NetChangeDecomposition {
+  type UnitEntry = {
+    type: AccountType
+    category: string
+    account_id: string
+    currency: string
+    balance: Decimal
+    rate: Decimal
+  }
+
+  const collectUnits = (m: string) => {
+    const map = new Map<string, UnitEntry>()
+    for (const type of ['asset', 'liability'] as const) {
+      forEachResolvedUnit(accounts, snapshots, rates, m, base, type, subAccounts, (u) => {
+        if (!u.rate) return
+        const key = `${type}|${u.category}|${u.account_id}|${u.sub_account_id ?? ''}`
+        map.set(key, {
+          type,
+          category: u.category,
+          account_id: u.account_id,
+          currency: u.currency,
+          balance: u.balance,
+          rate: u.rate,
+        })
+      })
+    }
+    return map
+  }
+
+  const fromUnits = collectUnits(priorMonth)
+  const toUnits = collectUnits(month)
+  const allKeys = new Set<string>([...fromUnits.keys(), ...toUnits.keys()])
+
+  type AccBucket = {
+    from: Decimal
+    to: Decimal
+    delta: Decimal
+    balanceDelta: Decimal
+    fxDelta: Decimal
+  }
+  type CatBucket = {
+    fromAsset: Decimal
+    fromLiab: Decimal
+    toAsset: Decimal
+    toLiab: Decimal
+    from: Decimal
+    to: Decimal
+    delta: Decimal
+    balanceDelta: Decimal
+    fxDelta: Decimal
+    accounts: Map<string, AccBucket>
+  }
+
+  const byCat = new Map<string, CatBucket>()
+
+  for (const key of allKeys) {
+    const u0 = fromUnits.get(key)
+    const u1 = toUnits.get(key)
+    const ref = (u1 ?? u0)!
+    const sign = ref.type === 'asset' ? 1 : -1
+
+    const b0 = u0 ? u0.balance : ZERO
+    const r0 = u0 ? u0.rate : ZERO
+    const b1 = u1 ? u1.balance : ZERO
+    const r1 = u1 ? u1.rate : ZERO
+
+    const fromVal = b0.mul(r0).mul(sign)
+    const toVal = b1.mul(r1).mul(sign)
+    const delta = toVal.sub(fromVal)
+
+    let fxDelta = ZERO
+    let balanceDelta = delta
+    if (
+      u0 &&
+      u1 &&
+      !b0.isZero() &&
+      !b1.isZero() &&
+      u0.currency === u1.currency &&
+      u1.currency !== base
+    ) {
+      fxDelta = b0.mul(r1.sub(r0)).mul(sign)
+      balanceDelta = b1.sub(b0).mul(r1).mul(sign)
+    }
+
+    let catBucket = byCat.get(ref.category)
+    if (!catBucket) {
+      catBucket = {
+        fromAsset: ZERO,
+        fromLiab: ZERO,
+        toAsset: ZERO,
+        toLiab: ZERO,
+        from: ZERO,
+        to: ZERO,
+        delta: ZERO,
+        balanceDelta: ZERO,
+        fxDelta: ZERO,
+        accounts: new Map(),
+      }
+      byCat.set(ref.category, catBucket)
+    }
+
+    if (ref.type === 'asset') {
+      catBucket.fromAsset = catBucket.fromAsset.add(b0.mul(r0))
+      catBucket.toAsset = catBucket.toAsset.add(b1.mul(r1))
+    } else {
+      catBucket.fromLiab = catBucket.fromLiab.add(b0.mul(r0))
+      catBucket.toLiab = catBucket.toLiab.add(b1.mul(r1))
+    }
+
+    catBucket.from = catBucket.from.add(fromVal)
+    catBucket.to = catBucket.to.add(toVal)
+    catBucket.delta = catBucket.delta.add(delta)
+    catBucket.balanceDelta = catBucket.balanceDelta.add(balanceDelta)
+    catBucket.fxDelta = catBucket.fxDelta.add(fxDelta)
+
+    const acc = catBucket.accounts.get(ref.account_id) ?? {
+      from: ZERO,
+      to: ZERO,
+      delta: ZERO,
+      balanceDelta: ZERO,
+      fxDelta: ZERO,
+    }
+    acc.from = acc.from.add(fromVal)
+    acc.to = acc.to.add(toVal)
+    acc.delta = acc.delta.add(delta)
+    acc.balanceDelta = acc.balanceDelta.add(balanceDelta)
+    acc.fxDelta = acc.fxDelta.add(fxDelta)
+    catBucket.accounts.set(ref.account_id, acc)
+  }
+
+  const rows: CategoryNetChangeMove[] = []
+  let total = ZERO
+  let totalBalanceDelta = ZERO
+  let totalFxDelta = ZERO
+  let hasFxImpact = false
+
+  for (const [category, cb] of byCat) {
+    if (cb.delta.isZero()) continue
+
+    const accMoves: AccountNetChangeMove[] = []
+    for (const [id, ab] of cb.accounts) {
+      if (ab.delta.isZero()) continue
+      if (!ab.fxDelta.isZero()) hasFxImpact = true
+      accMoves.push({
+        id,
+        from: ab.from,
+        to: ab.to,
+        delta: ab.delta,
+        balanceDelta: ab.balanceDelta,
+        fxDelta: ab.fxDelta,
+      })
+    }
+    accMoves.sort((a, b) => b.delta.abs().minus(a.delta.abs()).toNumber())
+
+    if (!cb.fxDelta.isZero()) hasFxImpact = true
+    const def = CATEGORIES.find((c) => c.key === category)
+    const type: AccountType =
+      def?.type ?? (cb.fromAsset.add(cb.toAsset).gte(cb.fromLiab.add(cb.toLiab)) ? 'asset' : 'liability')
+
+    rows.push({
+      category,
+      type,
+      from: cb.from,
+      to: cb.to,
+      delta: cb.delta,
+      balanceDelta: cb.balanceDelta,
+      fxDelta: cb.fxDelta,
+      accounts: accMoves,
+    })
+
+    total = total.add(cb.delta)
+    totalBalanceDelta = totalBalanceDelta.add(cb.balanceDelta)
+    totalFxDelta = totalFxDelta.add(cb.fxDelta)
+  }
+
+  rows.sort((a, b) => b.delta.abs().minus(a.delta.abs()).toNumber())
+
+  return {
+    rows,
+    fromNet: summarizeMonth(accounts, snapshots, rates, priorMonth, base, subAccounts).networth,
+    toNet: summarizeMonth(accounts, snapshots, rates, month, base, subAccounts).networth,
+    total,
+    totalBalanceDelta,
+    totalFxDelta,
+    hasFxImpact,
+  }
 }
 
 /** 某个币种下的一笔持仓（金额同时给出原币与折算值）。 */

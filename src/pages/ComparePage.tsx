@@ -10,7 +10,7 @@ import { MonthPicker } from '@/components/MonthPicker'
 import { useTranslation } from '@/lib/i18n'
 import Decimal from 'decimal.js'
 
-export default function ComparePage() {
+export default function ComparePage({ embedded = false }: { embedded?: boolean } = {}) {
   const { accounts, ready: accountsReady } = useAccountsWithReady({ includeArchived: true })
   const { subAccounts, ready: subReady } = useSubAccountsWithReady({ includeArchived: true })
   const snapshots = useSnapshots()
@@ -75,9 +75,15 @@ export default function ComparePage() {
   const sameMonth = from && to && from === to
 
   return (
-    <div className="px-4 lg:px-8 pt-6 pb-8">
-      <h1 className="text-2xl lg:text-3xl font-bold">{t('compare.title')}</h1>
-      <p className="text-sm text-slate-500 mt-1 mb-5">{t('compare.subtitle')}</p>
+    <div className={embedded ? '' : 'px-4 lg:px-8 pt-6 pb-8'}>
+      {!embedded ? (
+        <>
+          <h1 className="text-2xl lg:text-3xl font-bold">{t('compare.title')}</h1>
+          <p className="text-sm text-slate-500 mt-1 mb-5">{t('compare.subtitle')}</p>
+        </>
+      ) : (
+        <p className="text-xs text-slate-500 mb-3">{t('compare.subtitle')}</p>
+      )}
 
       {/* 月份选择 */}
       <div className="card p-4 mb-4 flex items-end gap-3 flex-wrap">

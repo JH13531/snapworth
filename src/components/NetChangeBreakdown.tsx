@@ -2,9 +2,9 @@ import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ChevronLeft, ChevronDown, ChevronUp } from 'lucide-react'
 import Decimal from 'decimal.js'
-import type { Account, AccountType, SubAccount, Snapshot, ExchangeRate } from '@/types'
+import type { Account, SubAccount, Snapshot, ExchangeRate } from '@/types'
 import { CATEGORIES, categoryLabel } from '@/types'
-import { formatMoney, summarizeMonth, summarizeMonthByCategoryAndAccount } from '@/lib/money'
+import { formatMoney, decomposeNetChanges } from '@/lib/money'
 import { formatMonth } from '@/lib/date'
 import { Icon } from '@/components/Icon'
 import DivergingBar from '@/components/DivergingBar'
@@ -26,25 +26,7 @@ interface Props {
   maxRows?: number
 }
 
-type AccountMove = { id: string; from: Decimal; to: Decimal; delta: Decimal }
-type CatMove = {
-  category: string
-  type: AccountType
-  from: Decimal
-  to: Decimal
-  /** 对净资产的贡献：分类资产增减 − 分类负债增减 */
-  delta: Decimal
-  accounts: AccountMove[]
-}
-
 const ZERO = new Decimal(0)
-
-function sumMap(m?: Map<string, Decimal>): Decimal {
-  if (!m) return ZERO
-  let s = ZERO
-  for (const v of m.values()) s = s.add(v)
-  return s
-}
 
 /**
  * 净增额分解：把「净资产从 A 月到 B 月变了多少」拆成各分类的贡献，
@@ -72,64 +54,11 @@ export default function NetChangeBreakdown({
     return m
   }, [accounts])
 
-  const { rows, fromNet, toNet } = useMemo(() => {
-    const fromA = summarizeMonthByCategoryAndAccount(accounts, snapshots, rates, priorMonth, base, 'asset', subAccounts)
-    const fromL = summarizeMonthByCategoryAndAccount(accounts, snapshots, rates, priorMonth, base, 'liability', subAccounts)
-    const toA = summarizeMonthByCategoryAndAccount(accounts, snapshots, rates, month, base, 'asset', subAccounts)
-    const toL = summarizeMonthByCategoryAndAccount(accounts, snapshots, rates, month, base, 'liability', subAccounts)
+  const { rows, fromNet, toNet, total, totalBalanceDelta, totalFxDelta, hasFxImpact } = useMemo(
+    () => decomposeNetChanges(accounts, subAccounts, snapshots, rates, month, priorMonth, base),
+    [accounts, subAccounts, snapshots, rates, priorMonth, month, base],
+  )
 
-    const keys = new Set<string>([...fromA.keys(), ...fromL.keys(), ...toA.keys(), ...toL.keys()])
-    const out: CatMove[] = []
-
-    for (const category of keys) {
-      const fa = fromA.get(category)
-      const fl = fromL.get(category)
-      const ta = toA.get(category)
-      const tl = toL.get(category)
-
-      const fromAsset = sumMap(fa)
-      const fromLiab = sumMap(fl)
-      const toAsset = sumMap(ta)
-      const toLiab = sumMap(tl)
-      const from = fromAsset.sub(fromLiab)
-      const to = toAsset.sub(toLiab)
-      const delta = to.sub(from)
-      if (delta.isZero()) continue
-
-      // 账户级明细：同一套嵌套 map 相减，故其和必然等于该分类的 delta
-      const accIds = new Set<string>([
-        ...(fa?.keys() ?? []),
-        ...(fl?.keys() ?? []),
-        ...(ta?.keys() ?? []),
-        ...(tl?.keys() ?? []),
-      ])
-      const accMoves: AccountMove[] = []
-      for (const id of accIds) {
-        const accFrom = (fa?.get(id) ?? ZERO).sub(fl?.get(id) ?? ZERO)
-        const accTo = (ta?.get(id) ?? ZERO).sub(tl?.get(id) ?? ZERO)
-        const accDelta = accTo.sub(accFrom)
-        if (accDelta.isZero()) continue
-        accMoves.push({ id, from: accFrom, to: accTo, delta: accDelta })
-      }
-      accMoves.sort((a, b) => b.delta.abs().minus(a.delta.abs()).toNumber())
-
-      const def = CATEGORIES.find((c) => c.key === category)
-      const type: AccountType =
-        def?.type ?? (fromAsset.add(toAsset).gte(fromLiab.add(toLiab)) ? 'asset' : 'liability')
-
-      out.push({ category, type, from, to, delta, accounts: accMoves })
-    }
-
-    out.sort((a, b) => b.delta.abs().minus(a.delta.abs()).toNumber())
-
-    return {
-      rows: out,
-      fromNet: summarizeMonth(accounts, snapshots, rates, priorMonth, base, subAccounts).networth,
-      toNet: summarizeMonth(accounts, snapshots, rates, month, base, subAccounts).networth,
-    }
-  }, [accounts, subAccounts, snapshots, rates, priorMonth, month, base])
-
-  const total = rows.reduce((s, r) => s.add(r.delta), ZERO)
   const maxAbs = rows.reduce((m, r) => (r.delta.abs().gt(m) ? r.delta.abs() : m), ZERO)
 
   const tone = (v: Decimal) => {
@@ -193,6 +122,19 @@ export default function NetChangeBreakdown({
                     <div className="text-[10px] text-slate-400 tabular-nums truncate">
                       {balanceRange(am.from, am.to, row?.type === 'liability')}
                     </div>
+                    {!am.fxDelta.isZero() && (
+                      <div className="text-[10px] text-slate-400 tabular-nums truncate">
+                        {t('breakdown.balance_change')}{' '}
+                        <span className={tone(am.balanceDelta).text}>
+                          {am.balanceDelta.gte(0) ? '+' : ''}{formatMoney(am.balanceDelta, base, hide)}
+                        </span>
+                        {' · '}
+                        {t('breakdown.fx_impact')}{' '}
+                        <span className={tone(am.fxDelta).text}>
+                          {am.fxDelta.gte(0) ? '+' : ''}{formatMoney(am.fxDelta, base, hide)}
+                        </span>
+                      </div>
+                    )}
                     <DivergingBar value={am.delta.toNumber()} maxAbs={maxAbs.toNumber()} color={t2.bar} className="mt-1.5" />
                   </div>
                 </div>
@@ -262,6 +204,19 @@ export default function NetChangeBreakdown({
                       <div className="text-[10px] text-slate-400 tabular-nums truncate">
                         {balanceRange(row.from, row.to, row.type === 'liability')}
                       </div>
+                      {!row.fxDelta.isZero() && (
+                        <div className="text-[10px] text-slate-400 tabular-nums truncate">
+                          {t('breakdown.balance_change')}{' '}
+                          <span className={tone(row.balanceDelta).text}>
+                            {row.balanceDelta.gte(0) ? '+' : ''}{formatMoney(row.balanceDelta, base, hide)}
+                          </span>
+                          {' · '}
+                          {t('breakdown.fx_impact')}{' '}
+                          <span className={tone(row.fxDelta).text}>
+                            {row.fxDelta.gte(0) ? '+' : ''}{formatMoney(row.fxDelta, base, hide)}
+                          </span>
+                        </div>
+                      )}
                       <DivergingBar value={row.delta.toNumber()} maxAbs={maxAbs.toNumber()} color={c.bar} className="mt-1.5" />
                     </div>
                   </div>
@@ -306,12 +261,31 @@ export default function NetChangeBreakdown({
           </div>
 
           {/* 合计：恒等于净资产变化，供逐项核对 */}
-          <div className="flex items-baseline justify-between mt-3 pt-3 border-t border-slate-100 dark:border-slate-800">
-            <span className="text-xs text-slate-500">{t('breakdown.total')}</span>
-            <span className={`text-sm font-semibold tabular-nums ${totalTone.text}`}>
-              {total.gte(0) ? '+' : ''}
-              {formatMoney(total, base, hide)}
-            </span>
+          <div className="mt-3 pt-3 border-t border-slate-100 dark:border-slate-800">
+            <div className="flex items-baseline justify-between">
+              <span className="text-xs text-slate-500">{t('breakdown.total')}</span>
+              <span className={`text-sm font-semibold tabular-nums ${totalTone.text}`}>
+                {total.gte(0) ? '+' : ''}
+                {formatMoney(total, base, hide)}
+              </span>
+            </div>
+            {hasFxImpact && (
+              <div className="flex items-baseline justify-end gap-2 mt-1 text-[11px] text-slate-400 tabular-nums">
+                <span>
+                  {t('breakdown.balance_change')}{' '}
+                  <span className={tone(totalBalanceDelta).text}>
+                    {totalBalanceDelta.gte(0) ? '+' : ''}{formatMoney(totalBalanceDelta, base, hide)}
+                  </span>
+                </span>
+                <span>·</span>
+                <span>
+                  {t('breakdown.fx_impact')}{' '}
+                  <span className={tone(totalFxDelta).text}>
+                    {totalFxDelta.gte(0) ? '+' : ''}{formatMoney(totalFxDelta, base, hide)}
+                  </span>
+                </span>
+              </div>
+            )}
           </div>
         </>
       )}

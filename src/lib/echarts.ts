@@ -5,7 +5,7 @@
  */
 import * as echarts from 'echarts/core'
 import { BarChart, LineChart, PieChart, SankeyChart } from 'echarts/charts'
-import { GridComponent, TooltipComponent, LegendComponent } from 'echarts/components'
+import { GridComponent, TooltipComponent, LegendComponent, MarkLineComponent } from 'echarts/components'
 import { SVGRenderer } from 'echarts/renderers'
 
 echarts.use([
@@ -16,6 +16,7 @@ echarts.use([
   GridComponent,
   TooltipComponent,
   LegendComponent,
+  MarkLineComponent,
   SVGRenderer,
 ])
 
